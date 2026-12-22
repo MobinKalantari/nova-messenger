@@ -118,8 +118,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     try {
       final f = await FilePicker.pickFile();
       if (f == null) return;
-      Uint8List? bytes = f.bytes;
-      if (bytes == null && f.path != null) bytes = await File(f.path!).readAsBytes();
+      Uint8List? bytes;
+      try {
+        bytes = await f.readAsBytes();
+      } catch (_) {
+        if (f.path != null) bytes = await File(f.path!).readAsBytes();
+      }
       if (bytes == null) return;
       await _uploadAndSend(bytes, f.name, guessMime(f.name));
     } catch (e) {
