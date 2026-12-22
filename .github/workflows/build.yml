@@ -21,6 +21,13 @@ jobs:
         with:
           flutter-version: 'stable'
           channel: 'stable'
+      - name: Scaffold platform folders
+        run: flutter create --platforms=android --org com.nova --project-name nova_flutter .
+      - name: Set app display name
+        run: |
+          sed -i 's/android:label="nova_flutter"/android:label="NOVA Messenger"/' android/app/src/main/AndroidManifest.xml
+      - name: Remove generated sample test
+        run: rm -f test/widget_test.dart
       - run: flutter pub get
       - name: Decode release keystore (optional)
         if: ${{ secrets.KEYSTORE_BASE64 != '' }}
@@ -54,6 +61,10 @@ jobs:
         with:
           flutter-version: 'stable'
           channel: 'stable'
+      - name: Scaffold platform folders
+        run: flutter create --platforms=windows --org com.nova --project-name nova_flutter .
+      - name: Remove generated sample test
+        run: rm -f test/widget_test.dart
       - run: flutter pub get
       - run: flutter build windows --release
       - name: Package Windows app

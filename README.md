@@ -162,6 +162,20 @@ flutter build windows --release
 نیازمند Visual Studio با C++ workload است. ساخت Installer با Inno Setup یا
 MSIX انجام می‌شود (راهنما در `docs/WINDOWS_BUILD.md`).
 
+### ۵-۶. بیلد رایگان با GitHub Actions (بدون نصب Flutter روی کامپیوتر شما)
+اگر نمی‌خواهید Flutter/Android SDK را دانلود کنید، می‌توانید با GitHub Actions
+رایگان بسازید:
+
+1. پروژه را در یک ریپازیتوری GitHub (عمومی یا خصوصی) push کنید.
+2. در تب Actions گردش‌کار `Build apps` را اجرا کنید (یا یک tag `v*` push کنید).
+3. پس از اتمام، فایل‌های APK/AAB و `nova-windows.zip` را از Artifacts دانلود کنید.
+4. برای امضای انتشار، Secrets زیر را در Settings → Secrets and variables → Actions بگذارید:
+   `KEYSTORE_BASE64`، `KEYSTORE_PASSWORD`، `KEY_PASSWORD`، `KEY_ALIAS`.
+   بدون این Secrets، بیلد با کلید debug امضا می‌شود (برای تست مناسب است).
+
+گردش‌کار `CI` هم تست‌های بک‌اند و `flutter analyze` را روی هر push اجرا می‌کند.
+پوشه‌های پلتفرم (android/windows) در CI به‌صورت خودکار با `flutter create` ساخته می‌شوند.
+
 ---
 
 ## ۶. اجرای عمومی بک‌اند (رایگان)
