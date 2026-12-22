@@ -32,9 +32,22 @@ Covered by these tests: registration and email verification; login and refresh-t
 
 ## 2. Flutter client
 
-Status: **not built or analyzed in this local environment**.
+Status: **built successfully on GitHub Actions** (run 51129009043).
 
-Reason: the Flutter SDK download was stopped at the owner's request to save bandwidth and disk space. The project is set up to build for free on GitHub Actions instead (see README section 5-6, workflows `CI` and `Build apps`).
+Artifacts produced:
+- Android APK: 47 MB (`android-apk`)
+- Android AAB: 79 MB (`android-aab`)
+- Windows app: 23 MB zip (`windows-app`)
+
+Compile errors found and fixed during CI:
+- `DateTime.fromMillisSinceEpoch` -> `fromMillisecondsSinceEpoch`
+- `Message.isDeleted` missing `get`
+- `Conversation` const constructor with mutable fields
+- `FilePicker.platform` removed in v13 -> static `FilePicker.pickFile()`
+- `PlatformFile.bytes` removed in v13 -> `readAsBytes()`
+- `Stack` child widget syntax
+- `screens_misc.dart` trailing paren
+- Removed `image_picker` (replaced with `file_picker` to avoid Android lint bug)
 
 What is implemented in source but not yet verified by a compiler:
 - All screens and flows listed in README section 9.
