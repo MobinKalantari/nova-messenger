@@ -1,7 +1,7 @@
 import { HttpError, now, newId, requireString } from '../util.js';
 import { requireUserRow, isBlockedEither, publicUser } from '../shared.js';
 
-function formatCall(row) {
+export function formatCall(row) {
   return {
     id: row.id,
     conversationId: row.conversation_id,
@@ -13,6 +13,32 @@ function formatCall(row) {
     answeredAt: row.answered_at,
     endedAt: row.ended_at,
   };
+}
+
+const TERMINAL = new Set(['ended', 'declined', 'canceled', 'missed', 'failed']);
+
+// Ringing calls that nobody answered become missed. Runs from the realtime heartbeat.
+export function expireStaleCalls(services) {
+  const { db, hub, config } = services;
+  const t = now();
+  const cutoff = t - (config.callRingTimeoutMs || 45000);
+  const stale = db
+    .prepare("SELECT * FROM calls WHERE status = 'ringing' AND created_at < ?")
+    .all(cutoff);
+  for (const row of stale) {
+    db.prepare("UPDATE calls SET status = 'missed', ended_at = ? WHERE id = ? AND status = 'ringing'").run(t, row.id);
+    const call = formatCall(db.prepare('SELECT * FROM calls WHERE id = ?').get(row.id));
+    hub.sendToUser(row.caller_id, { type: 'call.ended', call, reason: 'missed' });
+    hub.sendToUser(row.callee_id, { type: 'call.ended', call, reason: 'missed' });
+  }
+  // Accepted calls left open after both peers vanished must not stay active forever.
+  const abandoned = db
+    .prepare("SELECT * FROM calls WHERE status = 'accepted' AND answered_at IS NOT NULL AND answered_at < ?")
+    .all(t - 6 * 3600 * 1000);
+  for (const row of abandoned) {
+    if (hub.isOnline(row.caller_id) || hub.isOnline(row.callee_id)) continue;
+    db.prepare("UPDATE calls SET status = 'ended', ended_at = ? WHERE id = ?").run(t, row.id);
+  }
 }
 
 export function registerCallRoutes(router, services) {
@@ -27,6 +53,14 @@ export function registerCallRoutes(router, services) {
     if (isBlockedEither(db, auth.userId, callee.id)) {
       throw new HttpError(403, 'BLOCKED', 'Calling is not available between these users');
     }
+    const activeCutoff = now() - Math.max(120000, config.callRingTimeoutMs || 45000);
+    const busy = db
+      .prepare(
+        `SELECT id FROM calls WHERE status IN ('ringing', 'accepted') AND created_at > ?
+         AND (caller_id = ? OR callee_id = ? OR caller_id = ? OR callee_id = ?) LIMIT 1`,
+      )
+      .get(activeCutoff, auth.userId, auth.userId, callee.id, callee.id);
+    if (busy) throw new HttpError(409, 'CALL_IN_PROGRESS', 'One of the users is already in another call');
     const caller = db.prepare('SELECT * FROM users WHERE id = ?').get(auth.userId);
     const id = newId('cal_');
     db.prepare(
@@ -109,6 +143,11 @@ export function registerCallRoutes(router, services) {
         };
       }),
     };
+  });
+
+  router.get('/calls/:id', async ({ auth, params }) => {
+    const row = requireCallParticipant(params.id, auth.userId);
+    return { call: formatCall(row) };
   });
 
   router.get('/rtc/config', async () => {

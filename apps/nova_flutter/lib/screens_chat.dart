@@ -378,13 +378,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     notifier.togglePin(m);
                   },
                 ),
-              if (!m.isDeleted && !isLocal && isText)
+              if (!m.isDeleted && !isLocal)
                 ListTile(
                   leading: const Icon(Icons.forward_rounded),
                   title: Text(s.call('forward')),
                   onTap: () {
                     Navigator.pop(sheetContext);
                     _forwardMessage(m);
+                  },
+                ),
+              if (!m.isDeleted && !isLocal)
+                ListTile(
+                  leading: const Icon(Icons.bookmark_add_outlined),
+                  title: Text(s.fa ? 'ذخیره در پیام‌های ذخیره‌شده' : 'Save to Saved Messages'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _forwardMessage(m, toSaved: true);
                   },
                 ),
               if (m.localStatus == 'failed')
@@ -429,44 +438,76 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  Future<void> _forwardMessage(Message m) async {
+  Future<void> _forwardMessage(Message m, {bool toSaved = false}) async {
     final s = ref.read(settingsProvider).s;
+    final chat = ref.read(chatProvider.notifier);
+    if (toSaved) {
+      try {
+        final conv = await chat.startSelfChat();
+        await chat.forwardMessage(m, [conv.id]);
+        if (mounted) showSnack(context, s.fa ? 'در پیام‌های ذخیره‌شده ذخیره شد' : 'Saved to Saved Messages');
+      } catch (e) {
+        if (mounted) showSnack(context, errorText(e, s));
+      }
+      return;
+    }
     final conversations = ref.read(chatProvider).conversations.where((c) => c.id != widget.conversationId && c.canPost).toList();
+    final selected = <String>{};
     await showModalBottomSheet(
       context: context,
-      builder: (sheetContext) => SafeArea(
-        child: SizedBox(
-          height: 420,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(14),
-                child: Text(s.call('forward'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-              ),
-              Expanded(
-                child: conversations.isEmpty
-                    ? Center(child: Text(s.call('noChats')))
-                    : ListView.builder(
-                        itemCount: conversations.length,
-                        itemBuilder: (_, i) {
-                          final c = conversations[i];
-                          return ListTile(
-                            leading: NovaAvatar(name: c.title, size: 40),
-                            title: Text(c.isSelf ? s.call('savedMessages') : c.title),
-                            onTap: () async {
-                              Navigator.pop(sheetContext);
-                              try {
-                                await ref.read(chatProvider.notifier).sendText(c.id, m.plaintext ?? '');
-                                if (mounted) showSnack(context, s.fa ? 'هدایت شد' : 'Forwarded');
-                              } catch (e) {
-                                if (mounted) showSnack(context, errorText(e, s));
-                              }
-                            },
-                          );
-                        },
-                      ),
-              ),
-            ],
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: SizedBox(
+            height: 460,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Text(s.call('forward'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                ),
+                Expanded(
+                  child: conversations.isEmpty
+                      ? Center(child: Text(s.call('noChats')))
+                      : ListView.builder(
+                          itemCount: conversations.length,
+                          itemBuilder: (_, i) {
+                            final c = conversations[i];
+                            return CheckboxListTile(
+                              value: selected.contains(c.id),
+                              secondary: NovaAvatar(name: c.title, size: 40),
+                              title: Text(c.isSelf ? s.call('savedMessages') : c.title),
+                              onChanged: (v) {
+                                setSheetState(() {
+                                  if (v == true) {
+                                    selected.add(c.id);
+                                  } else {
+                                    selected.remove(c.id);
+                                  }
+                                });
+                              },
+                            );
+                          },
+                        ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                  child: GradientButton(
+                    label: '${s.call('forward')} (${selected.length})',
+                    onPressed: selected.isEmpty
+                        ? null
+                        : () async {
+                            Navigator.pop(sheetContext);
+                            try {
+                              await chat.forwardMessage(m, selected.toList());
+                              if (mounted) showSnack(context, s.fa ? 'هدایت شد' : 'Forwarded');
+                            } catch (e) {
+                              if (mounted) showSnack(context, errorText(e, s));
+                            }
+                          },
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1275,6 +1316,10 @@ class _CallOverlayState extends ConsumerState<CallOverlay> {
         return s.call('incomingCall');
       case 'connecting':
         return s.fa ? 'در حال اتصال...' : 'Connecting...';
+      case 'reconnecting':
+        return s.fa ? 'اتصال مجدد...' : 'Reconnecting...';
+      case 'ended':
+        return call.error ?? (s.fa ? 'تماس پایان یافت' : 'Call ended');
       case 'connected':
         if (call.startedAt == null) return s.fa ? 'متصل شد' : 'Connected';
         final secs = ((DateTime.now().millisecondsSinceEpoch - call.startedAt!) / 1000).floor();
@@ -1318,34 +1363,44 @@ class _CallOverlayState extends ConsumerState<CallOverlay> {
               ],
               const SizedBox(height: 20),
               Expanded(
-                child: isVideo && connected
+                child: isVideo && call.status != 'ended'
                     ? Stack(
                         children: [
                           Positioned.fill(
-                            child: RTCVideoView(
-                              CallMedia.remoteRenderer,
-                              objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
-                            ),
+                            child: connected
+                                ? RTCVideoView(
+                                    CallMedia.remoteRenderer,
+                                    objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+                                    mirror: false,
+                                  )
+                                : Container(
+                                    color: Colors.black54,
+                                    alignment: Alignment.center,
+                                    child: Text(s.fa ? 'در انتظار تصویر طرف مقابل...' : 'Waiting for the other camera...', style: const TextStyle(color: Colors.white38, fontSize: 13)),
+                                  ),
                           ),
-                          Positioned(
-                            top: 12,
-                            right: 12,
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(16),
-                              child: SizedBox(
-                                width: 110,
-                                height: 150,
-                                child: RTCVideoView(CallMedia.localRenderer, mirror: true, objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
+                          if (!call.cameraOff)
+                            Positioned(
+                              top: 12,
+                              right: 12,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(16),
+                                child: SizedBox(
+                                  width: 110,
+                                  height: 150,
+                                  child: RTCVideoView(CallMedia.localRenderer, mirror: true, objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
+                                ),
                               ),
                             ),
-                          ),
                         ],
                       )
                     : Center(child: Text(isVideo ? (s.fa ? 'دوربین پس از اتصال نمایش داده می‌شود' : 'Video appears after connection') : (s.fa ? 'تماس صوتی امن' : 'Secure voice call'), style: const TextStyle(color: Colors.white38, fontSize: 13))),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
-                child: call.status == 'incoming'
+                child: call.status == 'ended'
+                    ? const SizedBox(height: 56)
+                    : call.status == 'incoming'
                     ? Row(
                         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                         children: [
@@ -1368,6 +1423,13 @@ class _CallOverlayState extends ConsumerState<CallOverlay> {
                               color: call.cameraOff ? Colors.white24 : Colors.white12,
                               label: s.call('cameraOff'),
                               onTap: notifier.toggleCamera,
+                            ),
+                          if (isVideo && connected)
+                            _CallButton(
+                              icon: Icons.cameraswitch_rounded,
+                              color: Colors.white12,
+                              label: s.fa ? 'تعویض دوربین' : 'Switch camera',
+                              onTap: () => notifier.switchCamera(),
                             ),
                           _CallButton(icon: Icons.call_end_rounded, color: NovaColors.danger, label: s.call('endCall'), onTap: () => notifier.endCall()),
                         ],

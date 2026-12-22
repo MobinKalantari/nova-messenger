@@ -21,6 +21,7 @@ before(async () => {
     uploadDir: path.join(tmpDir, 'uploads'),
     jwtSecret: 'unit-test-secret',
     devCodes: true,
+    requireEmailVerification: true,
     rateAuthMax: 5000,
     rateApiMax: 500000,
   });

@@ -17,6 +17,7 @@ import {
 } from '../util.js';
 import { selfUser, getSettings, formatSettings } from '../shared.js';
 import { sendEmail } from '../email.js';
+import { sendWebhook } from '../webhooks.js';
 
 const CODE_TTL_MS = 15 * 60 * 1000;
 const MAX_CODE_ATTEMPTS = 5;
@@ -142,12 +143,27 @@ export function registerAuthRoutes(router, services) {
         throw error;
       }
 
-      const code = issueCode(services, email, 'verify_email');
-      await deliverCode(services, { email, purpose: 'verify_email', code, displayName });
+      let code = null;
+      if (config.requireEmailVerification) {
+        code = issueCode(services, email, 'verify_email');
+        await deliverCode(services, { email, purpose: 'verify_email', code, displayName });
+      } else {
+        db.prepare('UPDATE users SET email_verified = 1 WHERE id = ?').run(id);
+      }
       const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+      const created = selfUser(user);
+      void sendWebhook(services, {
+        eventType: 'user.registered',
+        eventId: id,
+        payload: { user: created },
+      });
       return {
         status: 201,
-        body: { user: selfUser(user), verificationRequired: true, ...withDevCode(services, code) },
+        body: {
+          user: created,
+          verificationRequired: config.requireEmailVerification,
+          ...(code ? withDevCode(services, code) : {}),
+        },
       };
     },
     { auth: false },
@@ -218,7 +234,7 @@ export function registerAuthRoutes(router, services) {
       if (!verifyPassword(password, user.password_salt, user.password_hash)) {
         throw new HttpError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
       }
-      if (!user.email_verified) {
+      if (config.requireEmailVerification && !user.email_verified) {
         throw new HttpError(403, 'EMAIL_NOT_VERIFIED', 'Verify your email before signing in');
       }
       const session = createSession(services, user.id, body.device);

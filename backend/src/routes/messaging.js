@@ -1,4 +1,5 @@
 import { HttpError, now, newId, requireString, clampInt } from '../util.js';
+import { sendWebhook } from '../webhooks.js';
 import {
   requireConversation,
   requireMembership,
@@ -261,7 +262,20 @@ export function createMessage(services, userId, conversationId, input) {
   const broadcastMessage = formatMessage(db, row, null);
   hub.broadcastToConversation(conversationId, { type: 'message.new', conversationId, message: broadcastMessage }, userId);
 
-  return { message: formatMessage(db, row, userId), duplicate: false, recipients };
+  const formatted = formatMessage(db, row, userId);
+  void sendWebhook(services, {
+    eventType: 'message.created',
+    eventId: id,
+    payload: {
+      message: formatted,
+      conversationId,
+      conversationType: conv.type,
+      senderId: userId,
+    },
+    channels: [`conversation_${conversationId}`],
+  });
+
+  return { message: formatted, duplicate: false, recipients };
 }
 
 export function registerMessagingRoutes(router, services) {

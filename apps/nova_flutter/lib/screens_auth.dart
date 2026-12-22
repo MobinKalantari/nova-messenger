@@ -40,7 +40,6 @@ class WelcomeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
     final s = settings.s;
-    final controller = TextEditingController(text: ApiClient.instance.baseUrl);
     return Scaffold(
       body: AuthBackground(
         child: SingleChildScrollView(
@@ -92,40 +91,6 @@ class WelcomeScreen extends ConsumerWidget {
                 ),
                 onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RegisterScreen())),
                 child: Text(s.call('register')),
-              ),
-              const SizedBox(height: 28),
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                iconColor: Colors.white60,
-                collapsedIconColor: Colors.white60,
-                title: Text(s.call('serverAddress'), style: const TextStyle(color: Colors.white70, fontSize: 13)),
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: controller,
-                          style: const TextStyle(color: Colors.white, fontSize: 13),
-                          decoration: InputDecoration(
-                            hintText: 'https://nova.example.com',
-                            hintStyle: const TextStyle(color: Colors.white38),
-                            fillColor: Colors.white.withValues(alpha: 0.08),
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      IconButton(
-                        icon: const Icon(Icons.check_rounded, color: NovaColors.cyan),
-                        onPressed: () async {
-                          await ref.read(authProvider.notifier).setServerUrl(controller.text);
-                          if (context.mounted) showSnack(context, s.fa ? 'آدرس سرور ذخیره شد' : 'Server address saved');
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                ],
               ),
             ],
           ),
@@ -304,6 +269,13 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
             _displayName.text.trim(),
           );
       if (!mounted) return;
+      if (ref.read(authProvider).signedIn) {
+        // The server verified the account immediately, so the user is already signed in.
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => ProfileSetupScreen(initialName: _displayName.text.trim())),
+        );
+        return;
+      }
       Navigator.of(context).pushReplacement(MaterialPageRoute(
         builder: (_) => VerifyEmailScreen(
           email: _email.text.trim(),

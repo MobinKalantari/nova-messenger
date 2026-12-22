@@ -587,30 +587,6 @@ class SettingsTab extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 16),
-        SectionCard(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              const Icon(Icons.dns_outlined, size: 20),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(s.call('serverAddress'), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                    Text(ApiClient.instance.baseUrl, style: const TextStyle(fontSize: 12, color: Colors.grey), textDirection: TextDirection.ltr),
-                  ],
-                ),
-              ),
-              Icon(
-                chatConnected ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
-                color: chatConnected ? NovaColors.success : NovaColors.danger,
-                size: 20,
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
         OutlinedButton.icon(
           style: OutlinedButton.styleFrom(
             minimumSize: const Size.fromHeight(50),

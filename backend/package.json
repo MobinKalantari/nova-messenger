@@ -13,6 +13,7 @@
     "test": "node --test --test-force-exit tests/"
   },
   "dependencies": {
+    "svix": "2.11.2",
     "ws": "^8.18.0"
   }
 }

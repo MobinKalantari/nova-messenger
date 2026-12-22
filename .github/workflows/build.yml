@@ -2,8 +2,17 @@ name: Build apps
 
 on:
   workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'Public API base URL baked into the app (https://...)'
+        required: false
+        default: ''
   push:
     tags: [ 'v*' ]
+
+env:
+  # Order: manual run input -> repository variable NOVA_SERVER_URL -> local LAN fallback.
+  NOVA_SERVER_URL: ${{ inputs.server_url || vars.NOVA_SERVER_URL || 'http://172.20.10.2:8787' }}
 
 jobs:
   build-android:
@@ -22,17 +31,19 @@ jobs:
           channel: 'stable'
       - name: Scaffold platform folders
         run: flutter create --platforms=android --org com.nova --project-name nova_flutter .
-      - name: Set app display name
+      - name: Set app display name and permissions
         run: |
           sed -i 's/android:label="nova_flutter"/android:label="NOVA Messenger"/' android/app/src/main/AndroidManifest.xml
-          sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application android:usesCleartextTraffic="true"#' android/app/src/main/AndroidManifest.xml
-          grep -n 'usesCleartextTraffic\|INTERNET' android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.CAMERA"/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>\n    <application android:usesCleartextTraffic="true"#' android/app/src/main/AndroidManifest.xml
+          grep -n 'usesCleartextTraffic\|uses-permission' android/app/src/main/AndroidManifest.xml
       - name: Remove generated sample test
         shell: bash
         run: rm -f test/widget_test.dart
+      - name: Show API URL
+        run: echo "Building with NOVA_SERVER_URL=$NOVA_SERVER_URL"
       - run: flutter pub get
-      - run: flutter build apk --release --dart-define=NOVA_SERVER_URL=http://172.20.10.2:8787
-      - run: flutter build appbundle --release --dart-define=NOVA_SERVER_URL=http://172.20.10.2:8787
+      - run: flutter build apk --release --dart-define=NOVA_SERVER_URL="$NOVA_SERVER_URL"
+      - run: flutter build appbundle --release --dart-define=NOVA_SERVER_URL="$NOVA_SERVER_URL"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
@@ -57,8 +68,13 @@ jobs:
       - name: Remove generated sample test
         shell: bash
         run: rm -f test/widget_test.dart
+      - name: Show API URL
+        shell: bash
+        run: echo "Building with NOVA_SERVER_URL=$NOVA_SERVER_URL"
       - run: flutter pub get
-      - run: flutter build windows --release
+      - name: Build Windows release
+        shell: bash
+        run: flutter build windows --release --dart-define=NOVA_SERVER_URL="$NOVA_SERVER_URL"
       - name: Package Windows app
         shell: pwsh
         run: |

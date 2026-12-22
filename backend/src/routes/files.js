@@ -121,10 +121,14 @@ export function registerFileRoutes(router, services) {
     if (!row) throw new HttpError(404, 'FILE_NOT_FOUND', 'File not found');
     if (row.owner_id !== auth.userId) throw new HttpError(403, 'FORBIDDEN', 'Only the owner can delete this file');
     db.prepare('DELETE FROM attachments WHERE id = ?').run(row.id);
-    try {
-      fs.unlinkSync(path.join(config.uploadDir, row.storage_key));
-    } catch {
-      /* file may already be removed by retention */
+    // A forwarded attachment points at the same stored object. Keep the object until no row uses it.
+    const stillUsed = db.prepare('SELECT COUNT(*) AS c FROM attachments WHERE storage_key = ?').get(row.storage_key).c;
+    if (!stillUsed) {
+      try {
+        fs.unlinkSync(path.join(config.uploadDir, row.storage_key));
+      } catch {
+        /* file may already be removed by retention */
+      }
     }
     return { ok: true };
   });

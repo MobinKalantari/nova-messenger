@@ -5,6 +5,7 @@ import { openDatabase } from './db.js';
 import { Router, readJson, sendJson, sendError } from './http.js';
 import { HttpError, RateLimiter, verifyToken, now } from './util.js';
 import { sendEmail } from './email.js';
+import { createSvixClient } from './webhooks.js';
 import { RealtimeHub } from './realtime.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerUserRoutes } from './routes/users.js';
@@ -45,6 +46,7 @@ export function createApp(overrides = {}) {
     config,
     hub: null,
     email: sendEmail,
+    svix: createSvixClient(config.svixApiKey),
     authLimiter: new RateLimiter(config.rateWindowMs),
     apiLimiter: new RateLimiter(config.rateWindowMs),
     channelPostLimiter: new RateLimiter(60000),

@@ -228,11 +228,8 @@ class AuthController extends Notifier<AuthState> {
 
   Future<void> _bootstrap() async {
     final local = LocalDb.instance;
-    final settings = ref.read(settingsProvider);
-    final savedUrl = await local.getValue('server_url');
-    _api.baseUrl = (savedUrl != null && savedUrl.isNotEmpty)
-        ? savedUrl
-        : (settings.serverUrl.isNotEmpty ? settings.serverUrl : ApiClient.defaultServerUrl);
+    // The server address is fixed at build time (NOVA_SERVER_URL) for production builds.
+    _api.baseUrl = ApiClient.defaultServerUrl;
     _api.onSessionExpired = _handleSessionExpired;
     _api.onTokensChanged = (access, refresh) async {
       await secureStore.write(key: 'nova_access', value: access);
@@ -347,6 +344,12 @@ class AuthController extends Notifier<AuthState> {
         'password': password,
         'displayName': displayName,
       });
+      if (data['verificationRequired'] == false) {
+        // Email delivery is not configured on this server, so the account is verified immediately.
+        await login(email, password);
+        state = state.copyWith(needsVerification: false);
+        return null;
+      }
       state = state.copyWith(needsVerification: true, pendingEmail: email);
       final devCode = data['devCode'] as String?;
       if (devCode != null) {
@@ -464,7 +467,7 @@ class CallViewState {
   final String? peerName;
   final String type;
   final bool outgoing;
-  final String status; // idle | ringing | incoming | connecting | connected
+  final String status; // idle | ringing | incoming | connecting | reconnecting | connected | ended
   final bool muted;
   final bool cameraOff;
   final int? startedAt;
@@ -496,6 +499,7 @@ class CallViewState {
     bool? cameraOff,
     int? startedAt,
     String? error,
+    bool clearError = false,
   }) =>
       CallViewState(
         callId: callId ?? this.callId,
@@ -507,7 +511,7 @@ class CallViewState {
         muted: muted ?? this.muted,
         cameraOff: cameraOff ?? this.cameraOff,
         startedAt: startedAt ?? this.startedAt,
-        error: error ?? this.error,
+        error: clearError ? null : (error ?? this.error),
       );
 }
 
@@ -516,6 +520,9 @@ class CallController extends Notifier<CallViewState> {
   MediaStream? _localStream;
   String? _pendingOffer;
   final List<Map<String, dynamic>> _pendingCandidates = [];
+  Timer? _ringTimer;
+  Timer? _clearTimer;
+  bool _switchingCamera = false;
 
   ApiClient get _api => ApiClient.instance;
 
@@ -523,6 +530,8 @@ class CallController extends Notifier<CallViewState> {
   CallViewState build() => const CallViewState();
 
   void reset() {
+    _ringTimer?.cancel();
+    _clearTimer?.cancel();
     unawaited(_cleanup());
     state = const CallViewState();
   }
@@ -549,6 +558,33 @@ class CallController extends Notifier<CallViewState> {
     }
   }
 
+  String _mediaError(Object error) {
+    final text = error.toString().toLowerCase();
+    if (text.contains('permission') || text.contains('notallowed') || text.contains('denied')) {
+      return 'Camera or microphone permission was denied. Allow access in system settings and try again.';
+    }
+    if (text.contains('notfound') || text.contains('not found') || text.contains('devices')) {
+      return 'No camera or microphone was found on this device.';
+    }
+    return 'Could not access camera or microphone.';
+  }
+
+  void _showEnded(String message) {
+    _ringTimer?.cancel();
+    _clearTimer?.cancel();
+    unawaited(_cleanup());
+    state = CallViewState(
+      peerName: state.peerName,
+      type: state.type,
+      outgoing: state.outgoing,
+      status: 'ended',
+      error: message,
+    );
+    _clearTimer = Timer(const Duration(milliseconds: 2600), () {
+      if (state.status == 'ended') state = const CallViewState();
+    });
+  }
+
   Future<void> _preparePeerConnection() async {
     await CallMedia.ensureInit();
     final pc = await createPeerConnection(await _iceConfiguration(), {'mandatory': {}, 'optional': []});
@@ -565,14 +601,28 @@ class CallController extends Notifier<CallViewState> {
     pc.onTrack = (event) {
       if (event.streams.isNotEmpty) {
         CallMedia.remoteRenderer.srcObject = event.streams.first;
-        state = state.copyWith(status: 'connected', startedAt: state.startedAt ?? DateTime.now().millisecondsSinceEpoch);
+        _ringTimer?.cancel();
+        state = state.copyWith(
+          status: 'connected',
+          startedAt: state.startedAt ?? DateTime.now().millisecondsSinceEpoch,
+          clearError: true,
+        );
       }
     };
     pc.onConnectionState = (connectionState) {
+      if (!state.active || state.status == 'ended') return;
       if (connectionState == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
-        state = state.copyWith(status: 'connected', startedAt: state.startedAt ?? DateTime.now().millisecondsSinceEpoch);
+        _ringTimer?.cancel();
+        state = state.copyWith(
+          status: 'connected',
+          startedAt: state.startedAt ?? DateTime.now().millisecondsSinceEpoch,
+          clearError: true,
+        );
+      } else if (connectionState == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
+        state = state.copyWith(status: 'reconnecting', error: 'Connection is unstable. Reconnecting...');
+        unawaited(_restartIce());
       } else if (connectionState == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
-        state = state.copyWith(status: 'connecting', error: 'Connection lost. Reconnecting...');
+        state = state.copyWith(status: 'reconnecting', error: 'Connection lost. Reconnecting...');
         unawaited(_restartIce());
       }
     };
@@ -591,8 +641,12 @@ class CallController extends Notifier<CallViewState> {
   Future<void> _restartIce() async {
     try {
       final pc = _pc;
-      if (pc == null) return;
-      final offer = await pc.createOffer({'iceRestart': true});
+      if (pc == null || !state.active) return;
+      final offer = await pc.createOffer({
+        'iceRestart': true,
+        'offerToReceiveAudio': true,
+        'offerToReceiveVideo': state.type == 'video',
+      });
       await pc.setLocalDescription(offer);
       _sendSignal({'kind': 'offer', 'sdp': offer.sdp, 'sdpType': offer.type});
     } catch (_) {}
@@ -600,6 +654,7 @@ class CallController extends Notifier<CallViewState> {
 
   Future<void> startCall(User peer, String type) async {
     if (state.active) return;
+    _clearTimer?.cancel();
     state = CallViewState(
       peerId: peer.id,
       peerName: peer.displayName.isNotEmpty ? peer.displayName : peer.username,
@@ -612,18 +667,41 @@ class CallController extends Notifier<CallViewState> {
       final call = res['call'] as Map<String, dynamic>;
       state = state.copyWith(callId: call['id'] as String);
       await _preparePeerConnection();
-      final offer = await _pc!.createOffer();
+      final offer = await _pc!.createOffer({
+        'offerToReceiveAudio': true,
+        'offerToReceiveVideo': type == 'video',
+      });
       await _pc!.setLocalDescription(offer);
       _sendSignal({'kind': 'offer', 'sdp': offer.sdp, 'sdpType': offer.type});
+      _ringTimer?.cancel();
+      _ringTimer = Timer(const Duration(seconds: 45), () {
+        if (state.status == 'ringing' && state.outgoing) {
+          final id = state.callId;
+          if (id != null) {
+            unawaited(_api.request('POST', '/calls/$id/cancel').then((_) {}, onError: (_) {}));
+          }
+          _showEnded('No answer');
+        }
+      });
+    } on ApiException catch (e) {
+      if (state.callId != null && e.code != 'CALL_IN_PROGRESS') {
+        final id = state.callId;
+        unawaited(_api.request('POST', '/calls/$id/cancel').then((_) {}, onError: (_) {}));
+      }
+      _showEnded(e.code == 'CALL_IN_PROGRESS' ? 'One of the users is already in another call.' : e.message);
     } catch (e) {
-      await _cleanup();
-      state = const CallViewState();
-      rethrow;
+      final id = state.callId;
+      if (id != null) {
+        unawaited(_api.request('POST', '/calls/$id/cancel').then((_) {}, onError: (_) {}));
+      }
+      _showEnded(_mediaError(e));
     }
   }
 
   void onIncoming(Map<String, dynamic> call, Map<String, dynamic> caller) {
-    if (state.active) return;
+    if (state.active && state.status != 'ended') return;
+    _ringTimer?.cancel();
+    _clearTimer?.cancel();
     state = CallViewState(
       callId: call['id'] as String?,
       peerId: caller['id'] as String?,
@@ -644,9 +722,14 @@ class CallController extends Notifier<CallViewState> {
       if (_pendingOffer != null) {
         await _applyOffer(_pendingOffer!);
       }
-    } catch (_) {
-      await _cleanup();
-      state = const CallViewState();
+    } on ApiException catch (e) {
+      _showEnded(e.message);
+    } catch (e) {
+      final id = state.callId;
+      if (id != null) {
+        unawaited(_api.request('POST', '/calls/$id/end').then((_) {}, onError: (_) {}));
+      }
+      _showEnded(_mediaError(e));
     }
   }
 
@@ -679,6 +762,7 @@ class CallController extends Notifier<CallViewState> {
   }
 
   Future<void> handleSignal(Map<String, dynamic> data) async {
+    if (!state.active || state.status == 'ended') return;
     final kind = data['kind'];
     final pc = _pc;
     if (kind == 'offer') {
@@ -694,6 +778,7 @@ class CallController extends Notifier<CallViewState> {
       try {
         await pc.setRemoteDescription(RTCSessionDescription(data['sdp'] as String, (data['sdpType'] ?? 'answer') as String));
         await _flushCandidates();
+        _ringTimer?.cancel();
         state = state.copyWith(status: state.status == 'connected' ? 'connected' : 'connecting');
       } catch (_) {}
     } else if (kind == 'candidate') {
@@ -725,13 +810,12 @@ class CallController extends Notifier<CallViewState> {
         await _api.request('POST', '/calls/$callId/decline');
       } catch (_) {}
     }
-    await _cleanup();
-    state = const CallViewState();
+    reset();
   }
 
   Future<void> endCall() async {
     final callId = state.callId;
-    if (callId != null) {
+    if (callId != null && state.status != 'ended') {
       try {
         if (state.status == 'incoming') {
           await _api.request('POST', '/calls/$callId/decline');
@@ -742,14 +826,43 @@ class CallController extends Notifier<CallViewState> {
         }
       } catch (_) {}
     }
-    await _cleanup();
-    state = const CallViewState();
+    reset();
   }
 
-  void onRemoteEnded(Map<String, dynamic> call) {
+  void onRemoteEnded(Map<String, dynamic> call, {String? reason}) {
     if (call['id'] != state.callId) return;
-    unawaited(_cleanup());
-    state = const CallViewState();
+    if (state.status == 'ended') return;
+    final message = switch (reason) {
+      'declined' => 'Call declined',
+      'canceled' => 'Call canceled',
+      'missed' => 'Missed call',
+      _ => '',
+    };
+    if (message.isEmpty) {
+      reset();
+    } else {
+      _showEnded(message);
+    }
+  }
+
+  Future<void> onReconnected() async {
+    final callId = state.callId;
+    if (callId == null || !state.active) return;
+    try {
+      final res = await _api.request('GET', '/calls/$callId');
+      final call = res['call'] as Map<String, dynamic>;
+      final status = (call['status'] ?? '') as String;
+      if (status == 'declined' || status == 'canceled' || status == 'missed' || status == 'ended') {
+        onRemoteEnded(call, reason: status);
+        return;
+      }
+      if (status == 'accepted' && state.outgoing && state.status == 'ringing') {
+        state = state.copyWith(status: 'connecting');
+      }
+      if (_pc != null && (state.status == 'connected' || state.status == 'reconnecting')) {
+        await _restartIce();
+      }
+    } catch (_) {}
   }
 
   void toggleMute() {
@@ -770,6 +883,18 @@ class CallController extends Notifier<CallViewState> {
       track.enabled = !off;
     }
     state = state.copyWith(cameraOff: off);
+  }
+
+  Future<void> switchCamera() async {
+    final stream = _localStream;
+    if (stream == null || _switchingCamera) return;
+    final tracks = stream.getVideoTracks();
+    if (tracks.isEmpty) return;
+    _switchingCamera = true;
+    try {
+      await Helper.switchCamera(tracks.first);
+    } catch (_) {}
+    _switchingCamera = false;
   }
 
   Future<void> _cleanup() async {
@@ -863,6 +988,7 @@ class ChatController extends Notifier<ChatState> {
       unawaited(flushOutbox());
       unawaited(refreshConversations());
       unawaited(refreshCalls());
+      unawaited(ref.read(callProvider.notifier).onReconnected());
     };
     final token = _api.accessToken;
     if (token != null) {
@@ -1070,7 +1196,9 @@ class ChatController extends Notifier<ChatState> {
         break;
       case 'call.ended':
         final call = event['call'];
-        if (call is Map<String, dynamic>) ref.read(callProvider.notifier).onRemoteEnded(call);
+        if (call is Map<String, dynamic>) {
+          ref.read(callProvider.notifier).onRemoteEnded(call, reason: event['reason'] as String?);
+        }
         break;
       case 'call.signal':
         final data = event['data'];
@@ -1438,6 +1566,42 @@ class ChatController extends Notifier<ChatState> {
     } finally {
       state.uploading = false;
       _touch();
+    }
+  }
+
+  /// Forwards a message by loading its clear content and sending it again through the normal
+  /// send path. This re-encrypts for the target chat and copies media into a new attachment.
+  Future<void> forwardMessage(Message message, List<String> conversationIds) async {
+    if (message.isDeleted) throw ApiException(400, 'MESSAGE_DELETED', 'This message was deleted');
+    if (conversationIds.isEmpty) return;
+    final text = message.plaintext ?? '';
+    final payload = message.payload;
+    final a = payload?['a'] as Map<String, dynamic>?;
+    Uint8List? bytes;
+    if (a != null) {
+      bytes = await loadMedia(message);
+      if (bytes == null) {
+        throw ApiException(0, 'MEDIA_UNAVAILABLE', 'The media could not be loaded, so it cannot be forwarded');
+      }
+    }
+    for (final targetId in conversationIds.toSet()) {
+      final target = state.conversationById(targetId);
+      if (target == null) continue;
+      if (bytes != null && a != null) {
+        await sendFile(
+          targetId,
+          bytes: bytes,
+          fileName: (a['fileName'] ?? 'file') as String,
+          mime: (a['mime'] ?? 'application/octet-stream') as String,
+          caption: text,
+        );
+      } else if (payload?['t'] == 'location') {
+        await sendLocation(targetId, (payload!['lat'] as num).toDouble(), (payload['lng'] as num).toDouble());
+      } else if (payload?['t'] == 'contact') {
+        await sendContact(targetId, (payload['name'] ?? '') as String, userId: payload['userId'] as String?);
+      } else if (text.isNotEmpty) {
+        await sendText(targetId, text);
+      }
     }
   }
 

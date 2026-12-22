@@ -28,3 +28,5 @@ scripts/tmp/
 *.aab
 *.exe
 *.msix
+
+dist/

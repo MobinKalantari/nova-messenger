@@ -1,7 +1,8 @@
 import { WebSocketServer } from 'ws';
 import { verifyToken, now } from './util.js';
-import { getMembership, formatMessage } from './shared.js';
+import { getMembership, formatMessage, publicUser } from './shared.js';
 import { markDelivered, markRead } from './routes/messaging.js';
+import { expireStaleCalls, formatCall } from './routes/calls.js';
 
 export class RealtimeHub {
   constructor(services) {
@@ -49,6 +50,11 @@ export class RealtimeHub {
 
     this.heartbeat = setInterval(() => {
       if (!this.wss) return;
+      try {
+        expireStaleCalls(this.services);
+      } catch {
+        /* ignore */
+      }
       for (const ws of this.wss.clients) {
         if (ws.isAlive === false) {
           ws.terminate();
@@ -116,6 +122,23 @@ export class RealtimeHub {
     }
     if (pending.length) {
       this.send(ws, { type: 'queue.sync', pendingMessageIds: pending.map((p) => p.message_id) });
+    }
+
+    // Replay live call state after a reconnect: a ringing call for the callee and an accepted call for the caller.
+    // Without this, events sent while the socket was down are lost and the call stays stuck.
+    const ringTimeout = this.services.config.callRingTimeoutMs || 45000;
+    const ringing = db
+      .prepare("SELECT * FROM calls WHERE callee_id = ? AND status = 'ringing' AND created_at > ? ORDER BY created_at DESC")
+      .all(userId, now() - ringTimeout);
+    for (const row of ringing) {
+      const caller = db.prepare('SELECT * FROM users WHERE id = ?').get(row.caller_id);
+      if (caller) this.send(ws, { type: 'call.incoming', call: formatCall(row), caller: publicUser(caller) });
+    }
+    const accepted = db
+      .prepare("SELECT * FROM calls WHERE caller_id = ? AND status = 'accepted' AND ended_at IS NULL AND answered_at > ? ORDER BY answered_at DESC")
+      .all(userId, now() - 10 * 60 * 1000);
+    for (const row of accepted) {
+      this.send(ws, { type: 'call.accepted', call: formatCall(row) });
     }
 
     ws.on('message', (data) => {
@@ -204,6 +227,7 @@ export class RealtimeHub {
         if (!callId || !toUserId || toUserId === userId) break;
         const call = db.prepare('SELECT * FROM calls WHERE id = ?').get(callId);
         if (!call) break;
+        if (['ended', 'declined', 'canceled', 'missed', 'failed'].includes(call.status)) break;
         const participants = [call.caller_id, call.callee_id];
         if (!participants.includes(userId) || !participants.includes(toUserId)) break;
         const data = msg.data && typeof msg.data === 'object' ? msg.data : null;

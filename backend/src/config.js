@@ -40,6 +40,9 @@ const bool = (name, fallback) => {
 export function loadConfig(overrides = {}) {
   const isProd = (process.env.NODE_ENV || 'development') === 'production';
   const jwtSecret = overrides.jwtSecret || process.env.NOVA_JWT_SECRET || '';
+  const emailMode = process.env.NOVA_EMAIL_MODE || 'console';
+  const resendApiKey = process.env.NOVA_RESEND_API_KEY || '';
+  const emailConfigured = emailMode === 'resend' && !!resendApiKey;
   const config = {
     isProd,
     port: overrides.port ?? num('PORT', 8787),
@@ -51,10 +54,16 @@ export function loadConfig(overrides = {}) {
     dbPath: overrides.dbPath || path.resolve(BACKEND_ROOT, process.env.NOVA_DB_PATH || './data/nova.sqlite'),
     uploadDir: overrides.uploadDir || path.resolve(BACKEND_ROOT, process.env.NOVA_UPLOAD_DIR || './data/uploads'),
     maxUploadBytes: num('NOVA_MAX_UPLOAD_BYTES', 25 * 1024 * 1024),
-    emailMode: process.env.NOVA_EMAIL_MODE || 'console',
-    resendApiKey: process.env.NOVA_RESEND_API_KEY || '',
+    emailMode,
+    resendApiKey,
     emailFrom: process.env.NOVA_EMAIL_FROM || 'NOVA Messenger <onboarding@example.com>',
+    // Email verification is required only when real email delivery is configured.
+    // Without an email provider, accounts are verified on registration so signup does not depend on an unavailable OTP channel.
+    requireEmailVerification: overrides.requireEmailVerification ?? bool('NOVA_REQUIRE_EMAIL_VERIFICATION', emailConfigured),
+    svixApiKey: process.env.SVIX_API_KEY || '',
+    svixAppId: overrides.svixAppId || process.env.SVIX_APP_ID || 'nova-messenger',
     devCodes: overrides.devCodes ?? (bool('NOVA_DEV_CODES', !isProd) && !isProd),
+    callRingTimeoutMs: overrides.callRingTimeoutMs ?? num('NOVA_CALL_RING_TIMEOUT_SECONDS', 45) * 1000,
     rateWindowMs: overrides.rateWindowMs ?? num('NOVA_RATE_WINDOW_SECONDS', 60) * 1000,
     rateAuthMax: overrides.rateAuthMax ?? num('NOVA_RATE_AUTH_MAX', 20),
     rateApiMax: overrides.rateApiMax ?? num('NOVA_RATE_API_MAX', 300),
