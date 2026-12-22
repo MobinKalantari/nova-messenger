@@ -51,9 +51,12 @@ To let me finish the real cloud deployment I need one of:
 
 No paid plan is required for either option, but free tiers have limits and may sleep.
 
-## 4. Current temporary public endpoint
+## 4. Current temporary public endpoint (test only, unstable)
 
-For testing from a phone on mobile data, a temporary tunnel was used:
-`https://5431dbe36828302e-5-121-210-32.serveousercontent.com`
+Public HTTPS/WSS was verified through a temporary reverse tunnel (Serveo) that forwarded to this computer. That tunnel is not usable as a default in the app:
 
-It forwards to the backend running on this computer (`127.0.0.1:8788`) through an SSH reverse tunnel (Serveo). It works over HTTPS and WSS, but it stops when this computer or the tunnel process stops, and the address changes on a new session. It is **not** a replacement for a real cloud host.
+- Serveo anonymous tunnels expire after 10 minutes and the address changes.
+- localhost.run rotates the subdomain every few minutes.
+- Cloudflare quick tunnel and bore.pub could not connect from this network (DNS SRV lookup / port timeout).
+
+Therefore the latest APK/Windows build uses the LAN fallback `http://172.20.10.2:8787` (works when the phone and PC are on the same Wi-Fi and the PC server is running). For mobile-data use and for independence from this computer, a real host account is needed as described in section 3.
