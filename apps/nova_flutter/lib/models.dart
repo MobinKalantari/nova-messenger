@@ -1,0 +1,451 @@
+class User {
+  final String id;
+  final String username;
+  final String displayName;
+  final String bio;
+  final String? avatarUrl;
+  final String? email;
+  final bool online;
+  final int? lastSeenAt;
+  final bool emailVerified;
+
+  const User({
+    required this.id,
+    required this.username,
+    required this.displayName,
+    this.bio = '',
+    this.avatarUrl,
+    this.email,
+    this.online = false,
+    this.lastSeenAt,
+    this.emailVerified = false,
+  });
+
+  factory User.fromJson(Map<String, dynamic> j) => User(
+        id: j['id'] as String,
+        username: (j['username'] ?? '') as String,
+        displayName: (j['displayName'] ?? j['username'] ?? '') as String,
+        bio: (j['bio'] ?? '') as String,
+        avatarUrl: j['avatarUrl'] as String?,
+        email: j['email'] as String?,
+        online: j['online'] == true,
+        lastSeenAt: (j['lastSeenAt'] as num?)?.toInt(),
+        emailVerified: j['emailVerified'] == true,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'username': username,
+        'displayName': displayName,
+        'bio': bio,
+        'avatarUrl': avatarUrl,
+        'email': email,
+        'online': online,
+        'lastSeenAt': lastSeenAt,
+        'emailVerified': emailVerified,
+      };
+
+  User copyWith({bool? online, int? lastSeenAt, String? displayName, String? bio, String? avatarUrl, bool? emailVerified}) => User(
+        id: id,
+        username: username,
+        displayName: displayName ?? this.displayName,
+        bio: bio ?? this.bio,
+        avatarUrl: avatarUrl ?? this.avatarUrl,
+        email: email,
+        online: online ?? this.online,
+        lastSeenAt: lastSeenAt ?? this.lastSeenAt,
+        emailVerified: emailVerified ?? this.emailVerified,
+      );
+}
+
+class MessageReceipt {
+  final String userId;
+  final String status;
+  const MessageReceipt(this.userId, this.status);
+}
+
+class Reaction {
+  final String emoji;
+  final int count;
+  const Reaction(this.emoji, this.count);
+}
+
+class Message {
+  final String id;
+  final String conversationId;
+  final String senderId;
+  final String? clientMsgId;
+  final String type;
+  final String body;
+  final bool encrypted;
+  final String? replyToId;
+  final String? attachmentId;
+  final Map<String, dynamic>? location;
+  final Map<String, dynamic>? contactCard;
+  final int createdAt;
+  final int? editedAt;
+  final int? deletedAt;
+  final bool pinned;
+  final int views;
+  final List<Reaction> reactions;
+  final List<String> myReactions;
+  final List<MessageReceipt> receipts;
+
+  // Local-only fields
+  final String localStatus; // pending | sending | sent | delivered | read | failed
+  final String? plaintext; // decrypted / plain body for display
+  final Map<String, dynamic>? payload; // structured payload (attachment info etc.)
+  final bool decryptFailed;
+
+  const Message({
+    required this.id,
+    required this.conversationId,
+    required this.senderId,
+    this.clientMsgId,
+    this.type = 'text',
+    this.body = '',
+    this.encrypted = false,
+    this.replyToId,
+    this.attachmentId,
+    this.location,
+    this.contactCard,
+    required this.createdAt,
+    this.editedAt,
+    this.deletedAt,
+    this.pinned = false,
+    this.views = 0,
+    this.reactions = const [],
+    this.myReactions = const [],
+    this.receipts = const [],
+    this.localStatus = 'sent',
+    this.plaintext,
+    this.payload,
+    this.decryptFailed = false,
+  });
+
+  factory Message.fromJson(Map<String, dynamic> j) => Message(
+        id: j['id'] as String,
+        conversationId: j['conversationId'] as String,
+        senderId: j['senderId'] as String,
+        clientMsgId: j['clientMsgId'] as String?,
+        type: (j['type'] ?? 'text') as String,
+        body: (j['body'] ?? '') as String,
+        encrypted: j['encrypted'] == true,
+        replyToId: j['replyToId'] as String?,
+        attachmentId: j['attachmentId'] as String?,
+        location: j['location'] as Map<String, dynamic>?,
+        contactCard: j['contactCard'] as Map<String, dynamic>?,
+        createdAt: (j['createdAt'] as num).toInt(),
+        editedAt: (j['editedAt'] as num?)?.toInt(),
+        deletedAt: (j['deletedAt'] as num?)?.toInt(),
+        pinned: j['pinned'] == true,
+        views: (j['views'] as num?)?.toInt() ?? 0,
+        reactions: ((j['reactions'] as List?) ?? [])
+            .map((r) => Reaction((r as Map)['emoji'] as String, (r['count'] as num).toInt()))
+            .toList(),
+        myReactions: ((j['myReactions'] as List?) ?? []).map((e) => e as String).toList(),
+        receipts: ((j['receipts'] as List?) ?? [])
+            .map((r) => MessageReceipt((r as Map)['userId'] as String, r['status'] as String))
+            .toList(),
+        localStatus: (j['localStatus'] ?? 'sent') as String,
+        plaintext: j['plaintext'] as String?,
+        payload: j['payload'] as Map<String, dynamic>?,
+        decryptFailed: j['decryptFailed'] == true,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'conversationId': conversationId,
+        'senderId': senderId,
+        'clientMsgId': clientMsgId,
+        'type': type,
+        'body': body,
+        'encrypted': encrypted,
+        'replyToId': replyToId,
+        'attachmentId': attachmentId,
+        'location': location,
+        'contactCard': contactCard,
+        'createdAt': createdAt,
+        'editedAt': editedAt,
+        'deletedAt': deletedAt,
+        'pinned': pinned,
+        'views': views,
+        'reactions': reactions.map((r) => {'emoji': r.emoji, 'count': r.count}).toList(),
+        'myReactions': myReactions,
+        'receipts': receipts.map((r) => {'userId': r.userId, 'status': r.status}).toList(),
+        'localStatus': localStatus,
+        'plaintext': plaintext,
+        'payload': payload,
+        'decryptFailed': decryptFailed,
+      };
+
+  bool isDeleted => deletedAt != null;
+
+  Message copyWith({
+    String? body,
+    String? plaintext,
+    String? localStatus,
+    String? type,
+    String? attachmentId,
+    Map<String, dynamic>? payload,
+    int? editedAt,
+    int? deletedAt,
+    bool? pinned,
+    int? views,
+    List<Reaction>? reactions,
+    List<String>? myReactions,
+    List<MessageReceipt>? receipts,
+    bool? decryptFailed,
+  }) =>
+      Message(
+        id: id,
+        conversationId: conversationId,
+        senderId: senderId,
+        clientMsgId: clientMsgId,
+        type: type ?? this.type,
+        body: body ?? this.body,
+        encrypted: encrypted,
+        replyToId: replyToId,
+        attachmentId: attachmentId ?? this.attachmentId,
+        location: location,
+        contactCard: contactCard,
+        createdAt: createdAt,
+        editedAt: editedAt ?? this.editedAt,
+        deletedAt: deletedAt ?? this.deletedAt,
+        pinned: pinned ?? this.pinned,
+        views: views ?? this.views,
+        reactions: reactions ?? this.reactions,
+        myReactions: myReactions ?? this.myReactions,
+        receipts: receipts ?? this.receipts,
+        localStatus: localStatus ?? this.localStatus,
+        plaintext: plaintext ?? this.plaintext,
+        payload: payload ?? this.payload,
+        decryptFailed: decryptFailed ?? this.decryptFailed,
+      );
+}
+
+class Conversation {
+  final String id;
+  final String type; // private | group | channel | self
+  final String title;
+  final String description;
+  final String? avatarUrl;
+  final String? username;
+  final bool isPublic;
+  final String? ownerId;
+  final User? peer;
+  final int memberCount;
+  final String myRole;
+  final bool canPost;
+  final bool canMedia;
+  final bool pinned;
+  final bool archived;
+  final int? mutedUntil;
+  Message? lastMessage;
+  int unreadCount;
+  final int createdAt;
+
+  const Conversation({
+    required this.id,
+    required this.type,
+    required this.title,
+    this.description = '',
+    this.avatarUrl,
+    this.username,
+    this.isPublic = false,
+    this.ownerId,
+    this.peer,
+    this.memberCount = 0,
+    this.myRole = 'member',
+    this.canPost = true,
+    this.canMedia = true,
+    this.pinned = false,
+    this.archived = false,
+    this.mutedUntil,
+    this.lastMessage,
+    this.unreadCount = 0,
+    required this.createdAt,
+  });
+
+  factory Conversation.fromJson(Map<String, dynamic> j) => Conversation(
+        id: j['id'] as String,
+        type: (j['type'] ?? 'private') as String,
+        title: (j['title'] ?? '') as String,
+        description: (j['description'] ?? '') as String,
+        avatarUrl: j['avatarUrl'] as String?,
+        username: j['username'] as String?,
+        isPublic: j['isPublic'] == true,
+        ownerId: j['ownerId'] as String?,
+        peer: j['peer'] is Map<String, dynamic> ? User.fromJson(j['peer'] as Map<String, dynamic>) : null,
+        memberCount: (j['memberCount'] as num?)?.toInt() ?? 0,
+        myRole: (j['myRole'] ?? 'member') as String,
+        canPost: j['canPost'] != false,
+        canMedia: j['canMedia'] != false,
+        pinned: j['pinned'] == true,
+        archived: j['archived'] == true,
+        mutedUntil: (j['mutedUntil'] as num?)?.toInt(),
+        lastMessage: j['lastMessage'] is Map<String, dynamic> ? Message.fromJson(j['lastMessage'] as Map<String, dynamic>) : null,
+        unreadCount: (j['unreadCount'] as num?)?.toInt() ?? 0,
+        createdAt: (j['createdAt'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'type': type,
+        'title': title,
+        'description': description,
+        'avatarUrl': avatarUrl,
+        'username': username,
+        'isPublic': isPublic,
+        'ownerId': ownerId,
+        'peer': peer?.toJson(),
+        'memberCount': memberCount,
+        'myRole': myRole,
+        'canPost': canPost,
+        'canMedia': canMedia,
+        'pinned': pinned,
+        'archived': archived,
+        'mutedUntil': mutedUntil,
+        'lastMessage': lastMessage?.toJson(),
+        'unreadCount': unreadCount,
+        'createdAt': createdAt,
+      };
+
+  bool get isPrivate => type == 'private';
+  bool get isGroup => type == 'group';
+  bool get isChannel => type == 'channel';
+  bool get isSelf => type == 'self';
+  bool get isAdmin => myRole == 'owner' || myRole == 'admin';
+
+  Conversation copyWith({
+    String? title,
+    String? description,
+    User? peer,
+    int? memberCount,
+    String? myRole,
+    bool? canPost,
+    bool? canMedia,
+    bool? pinned,
+    bool? archived,
+    int? mutedUntil,
+    Message? lastMessage,
+    int? unreadCount,
+  }) =>
+      Conversation(
+        id: id,
+        type: type,
+        title: title ?? this.title,
+        description: description ?? this.description,
+        avatarUrl: avatarUrl,
+        username: username,
+        isPublic: isPublic,
+        ownerId: ownerId,
+        peer: peer ?? this.peer,
+        memberCount: memberCount ?? this.memberCount,
+        myRole: myRole ?? this.myRole,
+        canPost: canPost ?? this.canPost,
+        canMedia: canMedia ?? this.canMedia,
+        pinned: pinned ?? this.pinned,
+        archived: archived ?? this.archived,
+        mutedUntil: mutedUntil ?? this.mutedUntil,
+        lastMessage: lastMessage ?? this.lastMessage,
+        unreadCount: unreadCount ?? this.unreadCount,
+        createdAt: createdAt,
+      );
+}
+
+class AttachmentInfo {
+  final String id;
+  final String fileName;
+  final String mime;
+  final int size;
+  final bool encrypted;
+  const AttachmentInfo({
+    required this.id,
+    required this.fileName,
+    required this.mime,
+    required this.size,
+    required this.encrypted,
+  });
+  factory AttachmentInfo.fromJson(Map<String, dynamic> j) => AttachmentInfo(
+        id: j['id'] as String,
+        fileName: (j['fileName'] ?? 'file') as String,
+        mime: (j['mime'] ?? 'application/octet-stream') as String,
+        size: (j['size'] as num?)?.toInt() ?? 0,
+        encrypted: j['encrypted'] == true,
+      );
+}
+
+class CallRecord {
+  final String id;
+  final String callerId;
+  final String calleeId;
+  final String type;
+  final String status;
+  final int createdAt;
+  final int? answeredAt;
+  final int? endedAt;
+  final String? direction;
+  final User? peer;
+  const CallRecord({
+    required this.id,
+    required this.callerId,
+    required this.calleeId,
+    required this.type,
+    required this.status,
+    required this.createdAt,
+    this.answeredAt,
+    this.endedAt,
+    this.direction,
+    this.peer,
+  });
+  factory CallRecord.fromJson(Map<String, dynamic> j) => CallRecord(
+        id: j['id'] as String,
+        callerId: (j['callerId'] ?? '') as String,
+        calleeId: (j['calleeId'] ?? '') as String,
+        type: (j['type'] ?? 'audio') as String,
+        status: (j['status'] ?? 'ended') as String,
+        createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
+        answeredAt: (j['answeredAt'] as num?)?.toInt(),
+        endedAt: (j['endedAt'] as num?)?.toInt(),
+        direction: j['direction'] as String?,
+        peer: j['peer'] is Map<String, dynamic> ? User.fromJson(j['peer'] as Map<String, dynamic>) : null,
+      );
+}
+
+class AppNotification {
+  final String id;
+  final String kind;
+  final String title;
+  final String body;
+  final String? conversationId;
+  final int createdAt;
+  final bool read;
+  const AppNotification({
+    required this.id,
+    required this.kind,
+    required this.title,
+    required this.body,
+    this.conversationId,
+    required this.createdAt,
+    this.read = false,
+  });
+  factory AppNotification.fromJson(Map<String, dynamic> j) => AppNotification(
+        id: j['id'] as String,
+        kind: (j['kind'] ?? 'message') as String,
+        title: (j['title'] ?? '') as String,
+        body: (j['body'] ?? '') as String,
+        conversationId: j['conversationId'] as String?,
+        createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
+        read: j['read'] == true,
+      );
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'kind': kind,
+        'title': title,
+        'body': body,
+        'conversationId': conversationId,
+        'createdAt': createdAt,
+        'read': read,
+      };
+}

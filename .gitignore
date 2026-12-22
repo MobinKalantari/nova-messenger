@@ -1,0 +1,30 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Node
+node_modules/
+backend/data/
+*.log
+
+# Flutter / Dart
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.pub-cache/
+apps/nova_flutter/android/.gradle/
+apps/nova_flutter/android/local.properties
+apps/nova_flutter/windows/flutter/ephemeral/
+
+# Build outputs and temp
+releases/
+scripts/tmp/
+*.zip
+*.apk
+*.aab
+*.exe
+*.msix

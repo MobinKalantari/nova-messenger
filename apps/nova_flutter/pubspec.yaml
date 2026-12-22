@@ -1,0 +1,35 @@
+name: nova_flutter
+description: "NOVA Messenger - Connect Freely. Communicate Securely."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.5.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  flutter_riverpod: ^3.5.0
+  http: ^1.7.0
+  sqflite: ^2.4.8
+  sqflite_common_ffi: ^2.4.8
+  path: ^1.9.1
+  path_provider: ^2.1.7
+  flutter_secure_storage: ^11.2.0
+  file_picker: ^13.6.3
+  image_picker: ^1.2.4
+  flutter_webrtc: ^1.8.0
+  cryptography: ^2.9.0
+  intl: ^0.20.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/

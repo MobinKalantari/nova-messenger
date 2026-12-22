@@ -1,0 +1,18 @@
+{
+  "name": "nova-messenger-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "NOVA Messenger backend: auth, messaging, offline delivery queue, groups, channels, calls signaling, uploads.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test --test-force-exit tests/"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
