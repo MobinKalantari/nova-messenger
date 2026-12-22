@@ -29,10 +29,6 @@ jobs:
         shell: bash
         run: rm -f test/widget_test.dart
       - run: flutter pub get
-      - name: Disable Android release lint (image_picker javadoc bug)
-        run: |
-          mkdir -p ~/.gradle
-          echo 'android.lint.checkReleaseBuilds=false' >> ~/.gradle/gradle.properties
       - run: flutter build apk --release
       - run: flutter build appbundle --release
       - uses: actions/upload-artifact@v4

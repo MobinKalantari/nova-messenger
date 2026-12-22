@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
-import 'package:image_picker/image_picker.dart';
 
 import 'core.dart';
 import 'data.dart';
@@ -100,15 +99,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   Future<void> _pickImage({required bool video}) async {
     try {
-      final picker = ImagePicker();
-      final file = video
-          ? await picker.pickVideo(source: ImageSource.gallery)
-          : await picker.pickImage(source: ImageSource.gallery, imageQuality: 88);
-      if (file == null) return;
-      final bytes = await file.readAsBytes();
-      final name = file.name;
-      final mime = file.mimeType ?? guessMime(name);
-      await _uploadAndSend(bytes, name, mime);
+      final f = await FilePicker.pickFile(type: video ? FileType.video : FileType.image);
+      if (f == null) return;
+      Uint8List? bytes;
+      try {
+        bytes = await f.readAsBytes();
+      } catch (_) {
+        if (f.path != null) bytes = await File(f.path!).readAsBytes();
+      }
+      if (bytes == null) return;
+      await _uploadAndSend(bytes, f.name, guessMime(f.name));
     } catch (e) {
       if (mounted) showSnack(context, errorText(e, ref.read(settingsProvider).s));
     }
