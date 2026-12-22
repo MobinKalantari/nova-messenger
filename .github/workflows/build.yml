@@ -19,7 +19,7 @@ jobs:
           java-version: '17'
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: 'stable'
+          channel: 'stable'
       - name: Scaffold platform folders
         run: flutter create --platforms=android --org com.nova --project-name nova_flutter .
       - name: Set app display name
@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: 'stable'
+          channel: 'stable'
       - name: Scaffold platform folders
         run: flutter create --platforms=windows --org com.nova --project-name nova_flutter .
       - name: Remove generated sample test
