@@ -1588,7 +1588,7 @@ class _ChannelDetailsScreenState extends ConsumerState<ChannelDetailsScreen> {
                       )
                     : (sub['role'] == 'owner'
                         ? Text(s.call('owner'), style: const TextStyle(fontSize: 11, color: NovaColors.violet))
-                        : (sub['role'] == 'admin' ? Text(s.call('admin'), style: const TextStyle(fontSize: 11)))),
+                        : (sub['role'] == 'admin' ? Text(s.call('admin'), style: const TextStyle(fontSize: 11))),
               ),
           ],
           const SizedBox(height: 18),

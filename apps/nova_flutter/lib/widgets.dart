@@ -83,7 +83,7 @@ class AuthBackground extends StatelessWidget {
               ),
             ),
           ),
-          child: SafeArea(child: child),
+          SafeArea(child: child),
         ],
       ),
     );

@@ -179,7 +179,7 @@ class Message {
         'decryptFailed': decryptFailed,
       };
 
-  bool isDeleted => deletedAt != null;
+  bool get isDeleted => deletedAt != null;
 
   Message copyWith({
     String? body,
@@ -245,7 +245,7 @@ class Conversation {
   int unreadCount;
   final int createdAt;
 
-  const Conversation({
+  Conversation({
     required this.id,
     required this.type,
     required this.title,

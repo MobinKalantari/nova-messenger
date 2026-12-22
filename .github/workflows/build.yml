@@ -26,6 +26,7 @@ jobs:
         run: |
           sed -i 's/android:label="nova_flutter"/android:label="NOVA Messenger"/' android/app/src/main/AndroidManifest.xml
       - name: Remove generated sample test
+        shell: bash
         run: rm -f test/widget_test.dart
       - run: flutter pub get
       - run: flutter build apk --release
@@ -52,6 +53,7 @@ jobs:
       - name: Scaffold platform folders
         run: flutter create --platforms=windows --org com.nova --project-name nova_flutter .
       - name: Remove generated sample test
+        shell: bash
         run: rm -f test/widget_test.dart
       - run: flutter pub get
       - run: flutter build windows --release

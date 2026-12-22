@@ -116,7 +116,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   Future<void> _pickFile() async {
     try {
-      final result = await FilePicker.platform.pickFiles(withData: true);
+      final result = await FilePicker().pickFiles(withData: true);
       if (result == null || result.files.isEmpty) return;
       final f = result.files.single;
       Uint8List? bytes = f.bytes;
