@@ -25,12 +25,13 @@ jobs:
       - name: Set app display name
         run: |
           sed -i 's/android:label="nova_flutter"/android:label="NOVA Messenger"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/<application /<application android:usesCleartextTraffic="true" /' android/app/src/main/AndroidManifest.xml
       - name: Remove generated sample test
         shell: bash
         run: rm -f test/widget_test.dart
       - run: flutter pub get
-      - run: flutter build apk --release
-      - run: flutter build appbundle --release
+      - run: flutter build apk --release --dart-define=NOVA_SERVER_URL=http://192.168.1.101:8787
+      - run: flutter build appbundle --release --dart-define=NOVA_SERVER_URL=http://192.168.1.101:8787
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
