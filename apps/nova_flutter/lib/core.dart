@@ -248,12 +248,12 @@ class NovaStrings {
 }
 
 String formatTime(int millis) {
-  final d = DateTime.fromMillisSinceEpoch(millis);
+  final d = DateTime.fromMillisecondsSinceEpoch(millis);
   return DateFormat.Hm().format(d);
 }
 
 String formatDay(int millis, NovaStrings s) {
-  final d = DateTime.fromMillisSinceEpoch(millis);
+  final d = DateTime.fromMillisecondsSinceEpoch(millis);
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
   final day = DateTime(d.year, d.month, d.day);
@@ -264,7 +264,7 @@ String formatDay(int millis, NovaStrings s) {
 }
 
 String formatDateTime(int millis) {
-  return DateFormat('yyyy/MM/dd HH:mm').format(DateTime.fromMillisSinceEpoch(millis));
+  return DateFormat('yyyy/MM/dd HH:mm').format(DateTime.fromMillisecondsSinceEpoch(millis));
 }
 
 String formatBytes(int bytes) {

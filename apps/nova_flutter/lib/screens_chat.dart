@@ -729,8 +729,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   bool _sameDay(int a, int b) {
-    final da = DateTime.fromMillisSinceEpoch(a);
-    final db = DateTime.fromMillisSinceEpoch(b);
+    final da = DateTime.fromMillisecondsSinceEpoch(a);
+    final db = DateTime.fromMillisecondsSinceEpoch(b);
     return da.year == db.year && da.month == db.month && da.day == db.day;
   }
 
