@@ -1596,9 +1596,11 @@ class ChatController extends Notifier<ChatState> {
           caption: text,
         );
       } else if (payload?['t'] == 'location') {
-        await sendLocation(targetId, (payload!['lat'] as num).toDouble(), (payload['lng'] as num).toDouble());
+        final p = payload!;
+        await sendLocation(targetId, (p['lat'] as num).toDouble(), (p['lng'] as num).toDouble());
       } else if (payload?['t'] == 'contact') {
-        await sendContact(targetId, (payload['name'] ?? '') as String, userId: payload['userId'] as String?);
+        final p = payload!;
+        await sendContact(targetId, (p['name'] ?? '') as String, userId: p['userId'] as String?);
       } else if (text.isNotEmpty) {
         await sendText(targetId, text);
       }

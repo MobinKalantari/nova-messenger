@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core.dart';
-import 'data.dart';
 import 'state.dart';
 import 'widgets.dart';
 

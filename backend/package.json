@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test --test-force-exit tests/"
+    "test": "node --test --test-force-exit \"tests/*.test.js\""
   },
   "dependencies": {
     "svix": "2.11.2",
