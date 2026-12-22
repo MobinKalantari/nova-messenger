@@ -30,7 +30,9 @@ jobs:
         run: rm -f test/widget_test.dart
       - run: flutter pub get
       - name: Disable Android release lint (image_picker javadoc bug)
-        run: python3 -c "import os; p='android/build.gradle'; s=open(p).read(); b='\nsubprojects {\n  afterEvaluate { project ->\n    if (project.hasProperty(\"android\")) {\n      try { project.android.lint.checkReleaseBuilds = false } catch (Exception e) {}\n      try { project.android.lintOptions.checkReleaseBuilds = false } catch (Exception e) {}\n    }\n  }\n}\n'; s=s+b if 'subprojects {' not in s else s; open(p,'w').write(s)"
+        run: |
+          mkdir -p ~/.gradle
+          echo 'android.lint.checkReleaseBuilds=false' >> ~/.gradle/gradle.properties
       - run: flutter build apk --release
       - run: flutter build appbundle --release
       - uses: actions/upload-artifact@v4
