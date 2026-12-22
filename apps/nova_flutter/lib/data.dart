@@ -113,7 +113,7 @@ class ApiClient {
       res = await send();
       if (res.statusCode == 401 && auth && retry && refreshToken != null) {
         if (await _refresh()) {
-          return request(method, path, body: body, headers: headers, auth: auth, retry: false);
+          return await request(method, path, body: body, headers: headers, auth: auth, retry: false);
         }
       }
     } on TimeoutException {
