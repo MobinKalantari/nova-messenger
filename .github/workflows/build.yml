@@ -25,12 +25,23 @@ jobs:
       - name: Set app display name
         run: |
           sed -i 's/android:label="nova_flutter"/android:label="NOVA Messenger"/' android/app/src/main/AndroidManifest.xml
-      - name: Disable Android release lint (image_picker javadoc bug)
-        run: echo 'android.lint.checkReleaseBuilds=false' >> android/gradle.properties
       - name: Remove generated sample test
         shell: bash
         run: rm -f test/widget_test.dart
       - run: flutter pub get
+      - name: Disable Android release lint (image_picker javadoc bug)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/disableLint.gradle <<'EOF'
+allprojects {
+  afterEvaluate { project ->
+    if (project.hasProperty('android')) {
+      try { project.android.lint.checkReleaseBuilds = false } catch (Exception e) {}
+      try { project.android.lintOptions.checkReleaseBuilds = false } catch (Exception e) {}
+    }
+  }
+}
+EOF
       - run: flutter build apk --release
       - run: flutter build appbundle --release
       - uses: actions/upload-artifact@v4
