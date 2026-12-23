@@ -1,0 +1,32 @@
+# Render Blueprint for the NOVA Messenger backend (free plan).
+#
+# Notes:
+# - Render free web services have an ephemeral filesystem. SQLite data and uploaded
+#   files survive restarts and redeploys only when a persistent disk is attached
+#   (paid instance). For a free, truly persistent setup, attach a Render disk after
+#   upgrading or use a host with free persistent volumes (for example Northflank).
+# - NOVA_JWT_SECRET is generated once by Render.
+services:
+  - type: web
+    name: nova-messenger-backend
+    runtime: node
+    plan: free
+    region: oregon
+    rootDir: backend
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: NOVA_EMAIL_MODE
+        value: console
+      - key: NOVA_REQUIRE_EMAIL_VERIFICATION
+        value: "0"
+      - key: NOVA_JWT_SECRET
+        generateValue: true
+      - key: PUBLIC_URL
+        sync: false

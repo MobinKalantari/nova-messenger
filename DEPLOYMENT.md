@@ -2,7 +2,7 @@
 
 ## 1. Build-time API address (apps)
 
-The app no longer reads a server address from the login screen. The API base URL is compiled into the app:
+The app does not read a server address from the login screen. The API base URL is compiled into the app:
 
 ```
 --dart-define=NOVA_SERVER_URL=https://api.example.com
@@ -10,7 +10,7 @@ The app no longer reads a server address from the login screen. The API base URL
 
 `ApiClient.defaultServerUrl` (apps/nova_flutter/lib/data.dart):
 - uses `NOVA_SERVER_URL` when it is defined at build time;
-- falls back to `http://10.0.2.2:8787` on Android emulator and `http://127.0.0.1:8787` on desktop for local development only.
+- falls back to `http://10.0.2.2:8787` on Android emulator and `http://127.0.0.1:8787` on desktop for local development.
 
 GitHub Actions (`build.yml`) takes the URL from:
 1. the manual run input `server_url`, then
@@ -21,42 +21,52 @@ Set the repository variable once to the public HTTPS address and run **Build app
 
 ## 2. Backend configuration
 
-Copy `.env.example` to `backend/.env` and set at least:
+Copy `.env.example` to `backend/.env` (or set these as environment variables on the host):
 
 | Variable | Purpose |
 |---|---|
 | `NOVA_JWT_SECRET` | long random secret for tokens (required in production) |
-| `PORT`, `HOST` | listen address (e.g. `8788`, `0.0.0.0` on a real server) |
+| `PORT`, `HOST` | listen address (`8787`, `0.0.0.0` on a server) |
 | `PUBLIC_URL` | public HTTPS origin of the API |
-| `NOVA_DB_PATH`, `NOVA_UPLOAD_DIR` | SQLite file and upload directory (use a persistent disk) |
+| `NOVA_DB_PATH`, `NOVA_UPLOAD_DIR` | SQLite file and upload directory (put both on a persistent disk) |
 | `NOVA_EMAIL_MODE` | `console` or `resend` |
 | `NOVA_RESEND_API_KEY`, `NOVA_EMAIL_FROM` | email delivery key when mode is `resend` |
-| `NOVA_REQUIRE_EMAIL_VERIFICATION` | `1` to force OTP verification (requires working email) |
+| `NOVA_REQUIRE_EMAIL_VERIFICATION` | `1` to force OTP verification (needs working email) |
 | `NOVA_STUN_URLS` | comma-separated STUN URLs |
 | `NOVA_TURN_URL`, `NOVA_TURN_USERNAME`, `NOVA_TURN_CREDENTIAL` | optional TURN relay for restrictive networks |
 | `SVIX_API_KEY` | optional outbound webhooks (disabled when empty) |
 
-When `NOVA_EMAIL_MODE=console` (or Resend is not configured) and `NOVA_REQUIRE_EMAIL_VERIFICATION` is not `1`, registration verifies the account immediately and login does not wait for an OTP. When real email delivery is configured, OTP verification is enabled automatically.
+When `NOVA_EMAIL_MODE=console` (or Resend is not configured) and `NOVA_REQUIRE_EMAIL_VERIFICATION` is not `1`, registration verifies the account immediately.
 
-## 3. True cloud deployment (not done yet — needs an account)
+## 3. True cloud deployment (not done yet — needs a host account)
 
-The current backend is Node.js + `node:sqlite` + `ws` (persistent WebSocket). It needs a host that keeps a process and a persistent disk:
+The backend is Node.js + built-in `node:sqlite` + `ws` (persistent WebSocket). It needs a host that keeps a process running **and** has a persistent disk for `backend/data` (SQLite file + uploads). A container image is included: `backend/Dockerfile`.
 
-- **Render / Railway / Koyeb / Fly.io free web service**: deploy the `backend/` folder (`npm ci`, `npm start`), attach a persistent disk at `backend/data`, set the environment variables above, and point `NOVA_SERVER_URL` to the HTTPS URL of the service. A free plan may sleep after idle time and free disk size is limited.
-- **Cloudflare Workers + D1 + R2 + Durable Objects**: this needs a separate port. The current code uses synchronous SQLite prepared statements and a Node HTTP/WS server, which do not run unchanged on Workers. A port must replace the database layer with D1 (async), move uploads to R2 and WebSocket hub state to Durable Objects. That port is not included in this repository yet.
+### Recommended free option: Northflank (free credits include volumes)
+Northflank's free tier gives up to $20 of resources (2 services, volumes billed at about $0.12/GiB/month, well inside the credit) and keeps a volume across restarts:
 
-To let me finish the real cloud deployment I need one of:
-- a free account and API token for a Node host (Render/Railway/Koyeb/Fly), or
-- a Cloudflare account API token (Workers Scripts + D1 + R2 + Durable Objects permissions) for the Cloudflare port.
+1. Create a free account at https://app.northflank.com/signup and a project.
+2. **Create Service -> Build from Git** -> connect `MobinKalantari/nova-messenger`, branch `main`, build type **Dockerfile**, build context `backend`, Dockerfile path `backend/Dockerfile`.
+3. Port: add HTTP port `8787` (public). Health check path `/health`.
+4. **Volumes**: add a volume mounted at `/app/data` (for example 1 GiB).
+5. Environment variables: `NODE_ENV=production`, `NOVA_JWT_SECRET=<long random>`, `NOVA_EMAIL_MODE=console`, `NOVA_REQUIRE_EMAIL_VERIFICATION=0`, `NOVA_DB_PATH=/app/data/nova.sqlite`, `NOVA_UPLOAD_DIR=/app/data/uploads`, `PUBLIC_URL=https://<your-domain>`. (`PORT` is set by the platform; the server reads `PORT`.)
+6. Deploy. Test `https://<your-domain>/health`, then run `node dist/tools/verify_cloud.mjs https://<your-domain>` to check auth, WebSocket, calls signaling and messaging.
+7. Set the GitHub repository variable `NOVA_SERVER_URL` to `https://<your-domain>` and run **Build apps** to produce APK/AAB/Windows builds that point to the cloud.
 
-No paid plan is required for either option, but free tiers have limits and may sleep.
+### Other free hosts (and their limits)
+- **Render free web service** (`render.yaml` blueprint included): easy GitHub deploy, WebSocket supported, but the free plan has an **ephemeral filesystem** — the SQLite database and uploads reset on every deploy, restart or spin-down (15 min idle). Only useful for tests, or after moving the database to Render Postgres (needs a code port to async SQL) or a paid disk.
+- **Koyeb free instance**: 512 MB, 2 GB SSD, scales to zero, **no volumes** on free — same ephemeral data problem.
+- **Fly.io**: volumes work (up to 5 GB), but the free plan needs a credit card on file; without one machines stop after 5 minutes of continuous runtime.
+- **Render/Koyeb/Railway/Fly need a token to automate the deploy.** If you provide a platform API token, the deploy can be done from this repository's tooling.
 
-## 4. Current temporary public endpoint (test only, unstable)
+### Before the apps are rebuilt: what I need from you
+To finish the cloud migration I need **one** of:
+- a Northflank API token (Account -> API tokens) for a project, or
+- a Render API key (`RENDER_API_KEY`) — I can create the service from this repo with the API, or
+- a Koyeb API token (`KOYEB_TOKEN`) / Fly token with a card on file.
 
-Public HTTPS/WSS was verified through a temporary reverse tunnel (Serveo) that forwarded to this computer. That tunnel is not usable as a default in the app:
+No paid plan is required. I will not add any paid service without your approval.
 
-- Serveo anonymous tunnels expire after 10 minutes and the address changes.
-- localhost.run rotates the subdomain every few minutes.
-- Cloudflare quick tunnel and bore.pub could not connect from this network (DNS SRV lookup / port timeout).
+## 4. Current temporary endpoint (test only)
 
-Therefore the latest APK/Windows build uses the LAN fallback `http://172.20.10.2:8787` (works when the phone and PC are on the same Wi-Fi and the PC server is running). For mobile-data use and for independence from this computer, a real host account is needed as described in section 3.
+Public HTTPS/WSS tunnels tested from this network were not stable (Serveo 10-minute expiry, localhost.run busy/rotating address, Cloudflare quick tunnel DNS failure, localtunnel and bore timeouts). The backend therefore runs on this PC and the latest APK/Windows build points to the LAN address `http://192.168.1.102:8787`. That works only while the phone/PC share the same Wi-Fi and the PC server is running. For mobile-data use and independence from this computer, complete section 3.
