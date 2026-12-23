@@ -945,7 +945,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     const SizedBox(width: 8),
                     Text(
                       '${_recordElapsed.inMinutes}:${(_recordElapsed.inSeconds % 60).toString().padLeft(2, '0')}',
-                      style: const TextStyle(fontWeight: FontWeight.w700, textDirection: TextDirection.ltr),
+                      textDirection: TextDirection.ltr,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(width: 8),
                     Expanded(child: Text(s.fa ? 'در حال ضبط پیام صوتی...' : 'Recording voice message...', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.grey))),
