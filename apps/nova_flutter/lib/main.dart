@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core.dart';
 import 'screens_auth.dart';
 import 'screens_chat.dart';
+import 'screens_features.dart';
 import 'screens_home.dart';
 import 'state.dart';
 
@@ -54,8 +55,11 @@ class RootGate extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authProvider);
     final call = ref.watch(callProvider);
+    final lock = ref.watch(appLockProvider);
     Widget child;
-    if (!auth.initialized) {
+    if (lock.enabled && lock.locked) {
+      child = const LockScreen();
+    } else if (!auth.initialized) {
       child = const SplashScreen();
     } else if (auth.needsVerification) {
       child = const VerifyEmailScreen();

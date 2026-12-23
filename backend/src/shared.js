@@ -9,6 +9,9 @@ export function publicUser(row) {
     bio: row.bio || '',
     avatarUrl: row.avatar_url || null,
     createdAt: row.created_at,
+    customStatus: row.custom_status || '',
+    customStatusEmoji: row.custom_status_emoji || '',
+    isVerified: !!row.is_verified,
   };
 }
 
@@ -17,6 +20,38 @@ export function selfUser(row) {
     ...publicUser(row),
     email: row.email,
     emailVerified: !!row.email_verified,
+    novaId: row.nova_id || null,
+  };
+}
+
+export function formatPoll(db, messageId, viewerId) {
+  const poll = db.prepare('SELECT * FROM polls WHERE message_id = ?').get(messageId);
+  if (!poll) return null;
+  let options;
+  try {
+    options = JSON.parse(poll.options);
+  } catch {
+    options = [];
+  }
+  if (!Array.isArray(options)) options = [];
+  const rows = db.prepare('SELECT user_id, option_index FROM poll_votes WHERE message_id = ?').all(messageId);
+  const counts = options.map(() => 0);
+  const voters = new Set();
+  const myVotes = [];
+  for (const r of rows) {
+    if (r.option_index >= 0 && r.option_index < counts.length) counts[r.option_index] += 1;
+    voters.add(r.user_id);
+    if (viewerId && r.user_id === viewerId) myVotes.push(r.option_index);
+  }
+  return {
+    question: poll.question,
+    options,
+    multiple: !!poll.multiple,
+    anonymous: !!poll.anonymous,
+    counts,
+    totalVotes: voters.size,
+    myVotes,
+    createdAt: poll.created_at,
   };
 }
 
@@ -97,6 +132,7 @@ export function formatMessage(db, row, viewerId) {
     attachmentId: deleted ? null : row.attachment_id,
     location: deleted ? null : parseJsonField(row.location),
     contactCard: deleted ? null : parseJsonField(row.contact_card),
+    poll: deleted ? null : formatPoll(db, row.id, viewerId),
     createdAt: row.created_at,
     editedAt: row.edited_at,
     deletedAt: row.deleted_at,

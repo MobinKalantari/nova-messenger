@@ -8,6 +8,7 @@ import 'core.dart';
 import 'data.dart';
 import 'models.dart';
 import 'screens_chat.dart';
+import 'screens_features.dart';
 import 'state.dart';
 import 'widgets.dart';
 
@@ -26,6 +27,8 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
   late final TextEditingController _name;
   late final TextEditingController _username;
   late final TextEditingController _bio;
+  late final TextEditingController _status;
+  late final TextEditingController _statusEmoji;
   bool _busy = false;
 
   @override
@@ -35,6 +38,8 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
     _name = TextEditingController(text: user?.displayName ?? '');
     _username = TextEditingController(text: user?.username ?? '');
     _bio = TextEditingController(text: user?.bio ?? '');
+    _status = TextEditingController(text: user?.customStatus ?? '');
+    _statusEmoji = TextEditingController(text: user?.customStatusEmoji ?? '');
   }
 
   @override
@@ -42,6 +47,8 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
     _name.dispose();
     _username.dispose();
     _bio.dispose();
+    _status.dispose();
+    _statusEmoji.dispose();
     super.dispose();
   }
 
@@ -49,6 +56,7 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
     final s = ref.read(settingsProvider).s;
     setState(() => _busy = true);
     try {
+      await ref.read(authProvider.notifier).updateStatus(_status.text.trim(), _statusEmoji.text.trim());
       await ref.read(authProvider.notifier).updateProfile(
             displayName: _name.text.trim(),
             bio: _bio.text.trim(),
@@ -83,6 +91,29 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
           TextField(controller: _username, textDirection: TextDirection.ltr, decoration: InputDecoration(labelText: s.call('username'), prefixText: '@')),
           const SizedBox(height: 12),
           TextField(controller: _bio, maxLines: 3, maxLength: 280, decoration: InputDecoration(labelText: s.call('bio'))),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              SizedBox(
+                width: 70,
+                child: TextField(controller: _statusEmoji, textAlign: TextAlign.center, maxLength: 8, decoration: InputDecoration(labelText: s.fa ? 'ایموجی' : 'Emoji', counterText: '')),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(controller: _status, maxLength: 80, decoration: InputDecoration(labelText: s.fa ? 'وضعیت دلخواه' : 'Custom status', counterText: '')),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SectionCard(
+            padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 8),
+            child: ListTile(
+              leading: const Icon(Icons.qr_code_2_rounded, color: NovaColors.violet),
+              title: Text(s.fa ? 'آیدی نوا و QR' : 'NOVA ID & QR'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NovaIdScreen())),
+            ),
+          ),
           const SizedBox(height: 16),
           GradientButton(label: s.call('save'), busy: _busy, onPressed: _save),
         ],
@@ -206,8 +237,30 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
         children: [
           Center(child: NovaAvatar(name: user.displayName, size: 96, online: _online)),
           const SizedBox(height: 12),
-          Center(child: Text(user.displayName, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800))),
+          Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(user.displayName, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                if (user.isVerified)
+                  const Padding(
+                    padding: EdgeInsets.only(left: 5),
+                    child: Icon(Icons.verified_rounded, color: NovaColors.cyan, size: 20),
+                  ),
+              ],
+            ),
+          ),
           Center(child: Text('@${user.username}', style: const TextStyle(color: NovaColors.cyan))),
+          if (user.customStatus.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(color: NovaColors.violet.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
+                child: Text('${user.customStatusEmoji} ${user.customStatus}'.trim(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              ),
+            ),
+          ],
           const SizedBox(height: 6),
           Center(
             child: Text(
@@ -496,6 +549,8 @@ class _PrivacySecurityScreenState extends ConsumerState<PrivacySecurityScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 14),
+          const AppLockSection(),
           const SizedBox(height: 14),
           SectionCard(
             padding: const EdgeInsets.symmetric(vertical: 4),

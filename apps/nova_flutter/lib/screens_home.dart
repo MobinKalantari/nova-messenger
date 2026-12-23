@@ -5,6 +5,7 @@ import 'core.dart';
 import 'data.dart';
 import 'models.dart';
 import 'screens_chat.dart';
+import 'screens_features.dart';
 import 'screens_misc.dart';
 import 'state.dart';
 import 'widgets.dart';
@@ -94,8 +95,48 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 }
 
-class ChatsTab extends ConsumerWidget {
+class ChatsTab extends ConsumerStatefulWidget {
   const ChatsTab({super.key});
+
+  @override
+  ConsumerState<ChatsTab> createState() => _ChatsTabState();
+}
+
+class _ChatsTabState extends ConsumerState<ChatsTab> {
+  String? _folderId;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final notifier = ref.read(chatProvider.notifier);
+      notifier.refreshStories();
+      notifier.refreshFolders();
+    });
+  }
+
+  Future<void> _addFolder() async {
+    final s = ref.read(settingsProvider).s;
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.fa ? 'پوشه جدید' : 'New folder'),
+        content: TextField(controller: controller, autofocus: true, maxLength: 40, decoration: InputDecoration(labelText: s.call('title'))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.call('cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, controller.text.trim()), child: Text(s.call('create'))),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.isEmpty) return;
+    try {
+      await ref.read(chatProvider.notifier).createFolder(name);
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e, s));
+    }
+  }
 
   String _preview(Message? m, NovaStrings s, String myId) {
     if (m == null) return '';
@@ -119,24 +160,70 @@ class ChatsTab extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final s = ref.watch(settingsProvider).s;
     final state = ref.watch(chatProvider);
     final myId = ApiClient.instance.userId ?? '';
     if (state.loading && state.conversations.isEmpty) {
       return Center(child: Text(s.call('loading')));
     }
-    final active = state.conversations.where((c) => !c.archived).toList();
-    final archived = state.conversations.where((c) => c.archived).toList();
-    if (active.isEmpty && archived.isEmpty) {
-      return EmptyState(icon: Icons.chat_bubble_outline_rounded, title: s.call('noChats'));
+    ChatFolder? folder;
+    for (final f in state.folders) {
+      if (f.id == _folderId) folder = f;
     }
+    final activeAll = state.conversations.where((c) => !c.archived).toList();
+    final active = folder == null ? activeAll : activeAll.where((c) => folder!.conversationIds.contains(c.id)).toList();
+    final archived = folder == null ? state.conversations.where((c) => c.archived).toList() : const <Conversation>[];
     final controller = ref.read(chatProvider.notifier);
 
     return RefreshIndicator(
-      onRefresh: () => controller.refreshConversations(),
+      onRefresh: () async {
+        await controller.refreshConversations();
+        await controller.refreshStories();
+        await controller.refreshFolders();
+      },
       child: ListView(
         children: [
+          const StoriesStrip(),
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(s.fa ? 'همه' : 'All'),
+                    selected: _folderId == null,
+                    onSelected: (_) => setState(() => _folderId = null),
+                  ),
+                ),
+                for (final f in state.folders)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: InputChip(
+                      label: Text(f.name),
+                      selected: _folderId == f.id,
+                      onSelected: (_) => setState(() => _folderId = f.id),
+                      onDeleted: () async {
+                        try {
+                          await controller.deleteFolder(f.id);
+                          if (_folderId == f.id) setState(() => _folderId = null);
+                        } catch (e) {
+                          if (context.mounted) showSnack(context, errorText(e, s));
+                        }
+                      },
+                    ),
+                  ),
+                ActionChip(
+                  avatar: const Icon(Icons.add_rounded, size: 16),
+                  label: Text(s.fa ? 'پوشه' : 'Folder'),
+                  onPressed: _addFolder,
+                ),
+              ],
+            ),
+          ),
           if (!state.connected)
             Container(
               margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
@@ -155,6 +242,14 @@ class ChatsTab extends ConsumerWidget {
               conversation: c,
               preview: _preview(c.lastMessage, s, myId),
               onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatScreen(conversationId: c.id))),
+            ),
+          if (active.isEmpty && archived.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 60),
+              child: EmptyState(
+                icon: Icons.chat_bubble_outline_rounded,
+                title: folder == null ? s.call('noChats') : (s.fa ? 'این پوشه خالی است' : 'This folder is empty'),
+              ),
             ),
           if (archived.isNotEmpty) ...[
             Padding(
@@ -288,6 +383,14 @@ class _ConversationTile extends ConsumerWidget {
                 }
               },
             ),
+            ListTile(
+              leading: const Icon(Icons.create_new_folder_outlined),
+              title: Text(s.fa ? 'افزودن به پوشه' : 'Add to folder'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _addToFolder(context, ref, c);
+              },
+            ),
             if (!c.isChannel && !c.isSelf)
               ListTile(
                 leading: const Icon(Icons.delete_sweep_outlined),
@@ -303,6 +406,74 @@ class _ConversationTile extends ConsumerWidget {
         ),
       ),
     );
+  }
+}
+
+Future<void> _addToFolder(BuildContext context, WidgetRef ref, Conversation c) async {
+  final s = ref.read(settingsProvider).s;
+  final notifier = ref.read(chatProvider.notifier);
+  final folders = ref.read(chatProvider).folders;
+  final choice = await showModalBottomSheet<String>(
+    context: context,
+    builder: (sheetContext) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final f in folders)
+            ListTile(
+              leading: const Icon(Icons.folder_rounded, color: NovaColors.violet),
+              title: Text(f.name),
+              trailing: f.conversationIds.contains(c.id) ? const Icon(Icons.check_rounded, color: NovaColors.success) : null,
+              onTap: () => Navigator.pop(sheetContext, f.id),
+            ),
+          ListTile(
+            leading: const Icon(Icons.add_rounded),
+            title: Text(s.fa ? 'پوشه جدید' : 'New folder'),
+            onTap: () => Navigator.pop(sheetContext, '__new__'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (choice == null) return;
+  try {
+    if (choice == '__new__') {
+      final controller = TextEditingController();
+      final name = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(s.fa ? 'پوشه جدید' : 'New folder'),
+          content: TextField(controller: controller, autofocus: true, maxLength: 40, decoration: InputDecoration(labelText: s.call('title'))),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.call('cancel'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, controller.text.trim()), child: Text(s.call('create'))),
+          ],
+        ),
+      );
+      controller.dispose();
+      if (name == null || name.isEmpty) return;
+      final folder = await notifier.createFolder(name, conversationIds: [c.id]);
+      if (context.mounted) {
+        showSnack(context, s.fa ? 'به پوشه «${folder.name}» اضافه شد' : 'Added to "${folder.name}"');
+      }
+    } else {
+      ChatFolder? folder;
+      for (final f in folders) {
+        if (f.id == choice) folder = f;
+      }
+      if (folder == null) return;
+      if (folder.conversationIds.contains(c.id)) {
+        await notifier.removeConversationFromFolder(folder.id, c.id);
+        if (context.mounted) showSnack(context, s.fa ? 'از پوشه حذف شد' : 'Removed from folder');
+      } else {
+        await notifier.addConversationToFolder(folder.id, c.id);
+        if (context.mounted) {
+          showSnack(context, s.fa ? 'به پوشه «${folder.name}» اضافه شد' : 'Added to "${folder.name}"');
+        }
+      }
+    }
+  } catch (e) {
+    if (context.mounted) showSnack(context, errorText(e, s));
   }
 }
 
@@ -468,6 +639,10 @@ class SettingsTab extends ConsumerWidget {
                         const SizedBox(height: 4),
                         Text(user.bio, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
                       ],
+                      if (user.customStatus.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text('${user.customStatusEmoji} ${user.customStatus}'.trim(), style: const TextStyle(fontSize: 12, color: NovaColors.cyan, fontWeight: FontWeight.w600)),
+                      ],
                     ],
                   ),
                 ),
@@ -502,6 +677,41 @@ class SettingsTab extends ConsumerWidget {
                 onTap: () async {
                   try {
                     final conv = await ref.read(chatProvider.notifier).startSelfChat();
+                    if (context.mounted) Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatScreen(conversationId: conv.id)));
+                  } catch (e) {
+                    if (context.mounted) showSnack(context, errorText(e, s));
+                  }
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.qr_code_2_rounded),
+                title: Text(s.fa ? 'آیدی نوا و QR' : 'NOVA ID & QR'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NovaIdScreen())),
+              ),
+              ListTile(
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(s.fa ? 'پوشه‌های چت' : 'Chat folders'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const FoldersScreen())),
+              ),
+              ListTile(
+                leading: const Icon(Icons.smart_toy_outlined),
+                title: const Text('NOVA Bot'),
+                subtitle: Text(s.fa ? 'ربات رسمی با تیک آبی' : 'Official verified bot', style: const TextStyle(fontSize: 11)),
+                trailing: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.verified_rounded, color: NovaColors.cyan, size: 18),
+                    SizedBox(width: 2),
+                    Icon(Icons.chevron_right),
+                  ],
+                ),
+                onTap: () async {
+                  try {
+                    final res = await ApiClient.instance.request('GET', '/bot');
+                    final bot = User.fromJson(res['user'] as Map<String, dynamic>);
+                    final conv = await ref.read(chatProvider.notifier).startPrivateChat(bot.id);
                     if (context.mounted) Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatScreen(conversationId: conv.id)));
                   } catch (e) {
                     if (context.mounted) showSnack(context, errorText(e, s));
@@ -739,6 +949,32 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
                         onTap: () async {
                           try {
                             final conv = await ref.read(chatProvider.notifier).startSelfChat();
+                            if (!context.mounted) return;
+                            Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => ChatScreen(conversationId: conv.id)));
+                          } catch (e) {
+                            if (context.mounted) showSnack(context, errorText(e, s));
+                          }
+                        },
+                      ),
+                      ListTile(
+                        leading: Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(gradient: NovaColors.accentGradient, borderRadius: BorderRadius.circular(14)),
+                          child: const Icon(Icons.smart_toy_outlined, color: Colors.white, size: 20),
+                        ),
+                        title: const Row(
+                          children: [
+                            Text('NOVA Bot', style: TextStyle(fontWeight: FontWeight.w600)),
+                            SizedBox(width: 4),
+                            Icon(Icons.verified_rounded, color: NovaColors.cyan, size: 16),
+                          ],
+                        ),
+                        subtitle: Text(s.fa ? 'ربات رسمی نوا' : 'Official NOVA bot', style: const TextStyle(fontSize: 11)),
+                        onTap: () async {
+                          try {
+                            final res = await ApiClient.instance.request('GET', '/bot');
+                            final bot = User.fromJson(res['user'] as Map<String, dynamic>);
+                            final conv = await ref.read(chatProvider.notifier).startPrivateChat(bot.id);
                             if (!context.mounted) return;
                             Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => ChatScreen(conversationId: conv.id)));
                           } catch (e) {

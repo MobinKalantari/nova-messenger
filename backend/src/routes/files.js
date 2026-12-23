@@ -27,11 +27,32 @@ function sanitizeFileName(raw) {
 
 function canAccessAttachment(db, row, userId) {
   if (row.owner_id === userId) return true;
-  if (!row.conversation_id) return false;
-  const member = getMembership(db, row.conversation_id, userId);
-  if (member) return true;
-  const conv = db.prepare('SELECT type, is_public FROM conversations WHERE id = ?').get(row.conversation_id);
-  return !!(conv && conv.type === 'channel' && conv.is_public);
+  if (row.conversation_id) {
+    const member = getMembership(db, row.conversation_id, userId);
+    if (member) return true;
+    const conv = db.prepare('SELECT type, is_public FROM conversations WHERE id = ?').get(row.conversation_id);
+    if (conv && conv.type === 'channel' && conv.is_public) return true;
+  }
+  // Library attachments (stickers, GIFs) are uploaded to the owner's library and shared
+  // through a message in a conversation. Any member of that conversation may read them.
+  const shared = db
+    .prepare(
+      `SELECT 1 AS x FROM messages m
+       JOIN conversation_members cm ON cm.conversation_id = m.conversation_id AND cm.user_id = ?
+       WHERE m.attachment_id = ? AND m.deleted_at IS NULL LIMIT 1`,
+    )
+    .get(userId, row.id);
+  if (shared) return true;
+  const channel = db
+    .prepare(
+      `SELECT 1 AS x FROM messages m JOIN conversations c ON c.id = m.conversation_id
+       WHERE m.attachment_id = ? AND c.type = 'channel' AND c.is_public AND m.deleted_at IS NULL LIMIT 1`,
+    )
+    .get(row.id);
+  if (channel) return true;
+  // Image stories keep their (encrypted) attachment on the author's account; active stories are visible to their audience.
+  const story = db.prepare('SELECT 1 AS x FROM stories WHERE attachment_id = ? AND expires_at > ? LIMIT 1').get(row.id, Date.now());
+  return !!story;
 }
 
 export function registerFileRoutes(router, services) {

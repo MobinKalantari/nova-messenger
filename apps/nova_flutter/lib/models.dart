@@ -8,6 +8,10 @@ class User {
   final bool online;
   final int? lastSeenAt;
   final bool emailVerified;
+  final String customStatus;
+  final String customStatusEmoji;
+  final bool isVerified;
+  final String? novaId;
 
   const User({
     required this.id,
@@ -19,6 +23,10 @@ class User {
     this.online = false,
     this.lastSeenAt,
     this.emailVerified = false,
+    this.customStatus = '',
+    this.customStatusEmoji = '',
+    this.isVerified = false,
+    this.novaId,
   });
 
   factory User.fromJson(Map<String, dynamic> j) => User(
@@ -31,6 +39,10 @@ class User {
         online: j['online'] == true,
         lastSeenAt: (j['lastSeenAt'] as num?)?.toInt(),
         emailVerified: j['emailVerified'] == true,
+        customStatus: (j['customStatus'] ?? '') as String,
+        customStatusEmoji: (j['customStatusEmoji'] ?? '') as String,
+        isVerified: j['isVerified'] == true,
+        novaId: j['novaId'] as String?,
       );
 
   Map<String, dynamic> toJson() => {
@@ -43,9 +55,25 @@ class User {
         'online': online,
         'lastSeenAt': lastSeenAt,
         'emailVerified': emailVerified,
+        'customStatus': customStatus,
+        'customStatusEmoji': customStatusEmoji,
+        'isVerified': isVerified,
+        'novaId': novaId,
       };
 
-  User copyWith({bool? online, int? lastSeenAt, String? displayName, String? bio, String? avatarUrl, bool? emailVerified}) => User(
+  User copyWith({
+    bool? online,
+    int? lastSeenAt,
+    String? displayName,
+    String? bio,
+    String? avatarUrl,
+    bool? emailVerified,
+    String? customStatus,
+    String? customStatusEmoji,
+    bool? isVerified,
+    String? novaId,
+  }) =>
+      User(
         id: id,
         username: username,
         displayName: displayName ?? this.displayName,
@@ -55,6 +83,10 @@ class User {
         online: online ?? this.online,
         lastSeenAt: lastSeenAt ?? this.lastSeenAt,
         emailVerified: emailVerified ?? this.emailVerified,
+        customStatus: customStatus ?? this.customStatus,
+        customStatusEmoji: customStatusEmoji ?? this.customStatusEmoji,
+        isVerified: isVerified ?? this.isVerified,
+        novaId: novaId ?? this.novaId,
       );
 }
 
@@ -82,6 +114,7 @@ class Message {
   final String? attachmentId;
   final Map<String, dynamic>? location;
   final Map<String, dynamic>? contactCard;
+  final Map<String, dynamic>? poll;
   final int createdAt;
   final int? editedAt;
   final int? deletedAt;
@@ -109,6 +142,7 @@ class Message {
     this.attachmentId,
     this.location,
     this.contactCard,
+    this.poll,
     required this.createdAt,
     this.editedAt,
     this.deletedAt,
@@ -135,6 +169,7 @@ class Message {
         attachmentId: j['attachmentId'] as String?,
         location: j['location'] as Map<String, dynamic>?,
         contactCard: j['contactCard'] as Map<String, dynamic>?,
+        poll: j['poll'] as Map<String, dynamic>?,
         createdAt: (j['createdAt'] as num).toInt(),
         editedAt: (j['editedAt'] as num?)?.toInt(),
         deletedAt: (j['deletedAt'] as num?)?.toInt(),
@@ -165,6 +200,7 @@ class Message {
         'attachmentId': attachmentId,
         'location': location,
         'contactCard': contactCard,
+        'poll': poll,
         'createdAt': createdAt,
         'editedAt': editedAt,
         'deletedAt': deletedAt,
@@ -188,6 +224,7 @@ class Message {
     String? type,
     String? attachmentId,
     Map<String, dynamic>? payload,
+    Map<String, dynamic>? poll,
     int? editedAt,
     int? deletedAt,
     bool? pinned,
@@ -209,6 +246,7 @@ class Message {
         attachmentId: attachmentId ?? this.attachmentId,
         location: location,
         contactCard: contactCard,
+        poll: poll ?? this.poll,
         createdAt: createdAt,
         editedAt: editedAt ?? this.editedAt,
         deletedAt: deletedAt ?? this.deletedAt,
@@ -448,4 +486,146 @@ class AppNotification {
         'createdAt': createdAt,
         'read': read,
       };
+}
+
+class Story {
+  final String id;
+  final String userId;
+  final String type; // text | image
+  final String content;
+  final String background;
+  final String? attachmentId;
+  final int createdAt;
+  final int expiresAt;
+  final bool viewed;
+  final int viewCount;
+
+  const Story({
+    required this.id,
+    required this.userId,
+    required this.type,
+    required this.content,
+    required this.background,
+    this.attachmentId,
+    required this.createdAt,
+    required this.expiresAt,
+    this.viewed = false,
+    this.viewCount = 0,
+  });
+
+  factory Story.fromJson(Map<String, dynamic> j) => Story(
+        id: j['id'] as String,
+        userId: (j['userId'] ?? '') as String,
+        type: (j['type'] ?? 'text') as String,
+        content: (j['content'] ?? '') as String,
+        background: (j['background'] ?? 'violet') as String,
+        attachmentId: j['attachmentId'] as String?,
+        createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
+        expiresAt: (j['expiresAt'] as num?)?.toInt() ?? 0,
+        viewed: j['viewed'] == true,
+        viewCount: (j['viewCount'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class StoryGroup {
+  final User user;
+  final bool mine;
+  final bool hasUnviewed;
+  final List<Story> stories;
+
+  const StoryGroup({required this.user, required this.mine, required this.hasUnviewed, required this.stories});
+
+  factory StoryGroup.fromJson(Map<String, dynamic> j) => StoryGroup(
+        user: User.fromJson(j['user'] as Map<String, dynamic>),
+        mine: j['mine'] == true,
+        hasUnviewed: j['hasUnviewed'] == true,
+        stories: ((j['stories'] as List?) ?? []).map((s) => Story.fromJson(s as Map<String, dynamic>)).toList(),
+      );
+
+  StoryGroup markViewed() => StoryGroup(
+        user: user,
+        mine: mine,
+        hasUnviewed: false,
+        stories: [
+          for (final s in stories)
+            Story(
+              id: s.id,
+              userId: s.userId,
+              type: s.type,
+              content: s.content,
+              background: s.background,
+              attachmentId: s.attachmentId,
+              createdAt: s.createdAt,
+              expiresAt: s.expiresAt,
+              viewed: true,
+              viewCount: s.viewCount,
+            ),
+        ],
+      );
+}
+
+class ChatFolder {
+  final String id;
+  final String name;
+  final int position;
+  final int createdAt;
+  final List<String> conversationIds;
+
+  const ChatFolder({required this.id, required this.name, required this.position, required this.createdAt, required this.conversationIds});
+
+  factory ChatFolder.fromJson(Map<String, dynamic> j) => ChatFolder(
+        id: j['id'] as String,
+        name: (j['name'] ?? '') as String,
+        position: (j['position'] as num?)?.toInt() ?? 0,
+        createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
+        conversationIds: ((j['conversationIds'] as List?) ?? []).map((e) => e.toString()).toList(),
+      );
+}
+
+class StickerItem {
+  final String id;
+  final String emoji;
+  final String? attachmentId;
+  final int createdAt;
+
+  const StickerItem({required this.id, this.emoji = '', this.attachmentId, this.createdAt = 0});
+
+  factory StickerItem.fromJson(Map<String, dynamic> j) => StickerItem(
+        id: j['id'] as String,
+        emoji: (j['emoji'] ?? '') as String,
+        attachmentId: j['attachmentId'] as String?,
+        createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class StickerPack {
+  final String id;
+  final String name;
+  final int createdAt;
+  final List<StickerItem> stickers;
+
+  const StickerPack({required this.id, required this.name, this.createdAt = 0, this.stickers = const []});
+
+  factory StickerPack.fromJson(Map<String, dynamic> j) => StickerPack(
+        id: j['id'] as String,
+        name: (j['name'] ?? '') as String,
+        createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
+        stickers: ((j['stickers'] as List?) ?? []).map((s) => StickerItem.fromJson(s as Map<String, dynamic>)).toList(),
+      );
+}
+
+class GifItem {
+  final String id;
+  final String title;
+  final String attachmentId;
+  final int createdAt;
+
+  const GifItem({required this.id, required this.title, required this.attachmentId, required this.createdAt});
+
+  factory GifItem.fromJson(Map<String, dynamic> j) => GifItem(
+        id: j['id'] as String,
+        title: (j['title'] ?? '') as String,
+        attachmentId: (j['attachmentId'] ?? '') as String,
+        createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
+      );
 }

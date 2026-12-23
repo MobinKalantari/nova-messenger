@@ -1,5 +1,6 @@
 import { HttpError, now, newId, requireString, clampInt } from '../util.js';
 import { sendWebhook } from '../webhooks.js';
+import { BOT_USER_ID, handleBotMessage } from '../features.js';
 import {
   requireConversation,
   requireMembership,
@@ -13,7 +14,7 @@ import {
   dmKeyFor,
 } from '../shared.js';
 
-const MESSAGE_TYPES = ['text', 'image', 'video', 'audio', 'file', 'location', 'contact'];
+const MESSAGE_TYPES = ['text', 'image', 'video', 'audio', 'file', 'location', 'contact', 'poll', 'sticker', 'gif'];
 const MAX_BODY_CHARS = 256 * 1024;
 
 function likePattern(q) {
@@ -185,6 +186,20 @@ export function createMessage(services, userId, conversationId, input) {
     if (!reply) throw new HttpError(400, 'VALIDATION_ERROR', 'replyToId does not point to a message in this conversation');
   }
 
+  let pollInput = null;
+  if (type === 'poll') {
+    const p = input.poll;
+    if (!p || typeof p !== 'object' || Array.isArray(p)) throw new HttpError(400, 'VALIDATION_ERROR', 'poll object is required');
+    const question = requireString(p.question ?? body, 'poll.question', { min: 1, max: 200 });
+    if (!Array.isArray(p.options)) throw new HttpError(400, 'VALIDATION_ERROR', 'poll.options must be an array');
+    const options = p.options.slice(0, 12).map((o, i) => requireString(String(o ?? ''), `poll.options[${i}]`, { min: 1, max: 100 }));
+    if (options.length < 2 || options.length > 10) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'A poll needs between 2 and 10 options');
+    }
+    pollInput = { question, options, multiple: p.multiple ? 1 : 0, anonymous: p.anonymous ? 1 : 0 };
+    body = question;
+  }
+
   let attachmentId = null;
   if (input.attachmentId !== undefined && input.attachmentId !== null && input.attachmentId !== '') {
     attachmentId = requireString(input.attachmentId, 'attachmentId', { min: 1, max: 64 });
@@ -193,13 +208,14 @@ export function createMessage(services, userId, conversationId, input) {
     if (attachment.owner_id !== userId) {
       throw new HttpError(403, 'FORBIDDEN', 'You can only attach your own uploads');
     }
-    if (attachment.conversation_id && attachment.conversation_id !== conversationId) {
+    const isLibraryType = type === 'sticker' || type === 'gif';
+    if (attachment.conversation_id && attachment.conversation_id !== conversationId && !isLibraryType) {
       throw new HttpError(400, 'VALIDATION_ERROR', 'Attachment belongs to another conversation');
     }
     if (conv.type !== 'private' && !isAdmin(member) && !member.can_media) {
       throw new HttpError(403, 'FORBIDDEN', 'You do not have permission to send media here');
     }
-    db.prepare('UPDATE attachments SET conversation_id = ? WHERE id = ?').run(conversationId, attachmentId);
+    if (!isLibraryType) db.prepare('UPDATE attachments SET conversation_id = ? WHERE id = ?').run(conversationId, attachmentId);
   }
 
   let locationJson = null;
@@ -228,7 +244,7 @@ export function createMessage(services, userId, conversationId, input) {
   let effectiveType = type;
   if (attachmentId && type === 'text') effectiveType = 'file';
   const hasContent =
-    body.trim().length > 0 || !!attachmentId || !!locationJson || !!contactJson || encrypted === 1;
+    body.trim().length > 0 || !!attachmentId || !!locationJson || !!contactJson || encrypted === 1 || !!pollInput;
   if (!hasContent) throw new HttpError(400, 'VALIDATION_ERROR', 'Message is empty');
 
   const lastRow = db.prepare('SELECT MAX(created_at) AS m FROM messages WHERE conversation_id = ?').get(conversationId);
@@ -251,6 +267,17 @@ export function createMessage(services, userId, conversationId, input) {
     throw error;
   }
 
+  if (pollInput) {
+    db.prepare('INSERT INTO polls (message_id, question, options, multiple, anonymous, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+      id,
+      pollInput.question,
+      JSON.stringify(pollInput.options),
+      pollInput.multiple,
+      pollInput.anonymous,
+      createdAt,
+    );
+  }
+
   const recipients = conversationMemberIds(db, conversationId).filter((uid) => uid !== userId);
   for (const recipientId of recipients) {
     db.prepare(
@@ -261,6 +288,19 @@ export function createMessage(services, userId, conversationId, input) {
   const row = db.prepare('SELECT * FROM messages WHERE id = ?').get(id);
   const broadcastMessage = formatMessage(db, row, null);
   hub.broadcastToConversation(conversationId, { type: 'message.new', conversationId, message: broadcastMessage }, userId);
+
+  if (conv.type === 'private' && userId !== BOT_USER_ID) {
+    const other = db
+      .prepare('SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id != ? LIMIT 1')
+      .get(conversationId, userId);
+    if (other && other.user_id === BOT_USER_ID) {
+      try {
+        handleBotMessage(services, conversationId, userId, row);
+      } catch (error) {
+        console.error('[bot]', error.message);
+      }
+    }
+  }
 
   const formatted = formatMessage(db, row, userId);
   void sendWebhook(services, {

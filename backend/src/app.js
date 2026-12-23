@@ -14,6 +14,7 @@ import { registerGroupRoutes } from './routes/groups.js';
 import { registerChannelRoutes } from './routes/channels.js';
 import { registerFileRoutes } from './routes/files.js';
 import { registerCallRoutes } from './routes/calls.js';
+import { registerFeatureRoutes, ensureFeatures } from './features.js';
 
 export const VERSION = '0.1.0';
 
@@ -28,6 +29,7 @@ export function runMaintenance(services) {
     t - 120000,
   );
   db.prepare('DELETE FROM sessions WHERE revoked_at IS NOT NULL AND expires_at < ?').run(t - 7 * 86400 * 1000);
+  db.prepare('DELETE FROM stories WHERE expires_at < ?').run(t - 86400 * 1000);
   try {
     const expired = db.prepare('SELECT storage_key, id FROM attachments WHERE created_at < ?').all(t - 90 * 86400 * 1000);
     // Attachments older than 90 days are not auto-deleted by default. Retention only affects the delivery queue.
@@ -41,6 +43,7 @@ export function createApp(overrides = {}) {
   const config = loadConfig(overrides);
   fs.mkdirSync(config.uploadDir, { recursive: true });
   const db = openDatabase(config.dbPath, config.migrationsDir);
+  ensureFeatures(db);
   const services = {
     db,
     config,
@@ -62,6 +65,7 @@ export function createApp(overrides = {}) {
   registerChannelRoutes(router, services);
   registerFileRoutes(router, services);
   registerCallRoutes(router, services);
+  registerFeatureRoutes(router, services);
 
   const server = http.createServer(async (req, res) => {
     res.setHeader('access-control-allow-origin', '*');
@@ -93,6 +97,14 @@ export function createApp(overrides = {}) {
             offlineQueue: true,
             files: true,
             callsSignaling: true,
+            stories: true,
+            polls: true,
+            folders: true,
+            stickers: true,
+            gifs: true,
+            customStatus: true,
+            novaId: true,
+            officialBot: true,
             push: 'token-registration-only',
           },
         });

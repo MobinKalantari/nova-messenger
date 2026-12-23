@@ -18,6 +18,7 @@ import {
 import { selfUser, getSettings, formatSettings } from '../shared.js';
 import { sendEmail } from '../email.js';
 import { sendWebhook } from '../webhooks.js';
+import { newNovaId } from '../features.js';
 
 const CODE_TTL_MS = 15 * 60 * 1000;
 const MAX_CODE_ATTEMPTS = 5;
@@ -132,9 +133,9 @@ export function registerAuthRoutes(router, services) {
       const id = newId('usr_');
       try {
         db.prepare(
-          `INSERT INTO users (id, email, username, password_hash, password_salt, display_name, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        ).run(id, email, username, hash, salt, displayName, now());
+          `INSERT INTO users (id, email, username, password_hash, password_salt, display_name, created_at, nova_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(id, email, username, hash, salt, displayName, now(), newNovaId(db));
         db.prepare('INSERT INTO user_settings (user_id) VALUES (?)').run(id);
       } catch (error) {
         if (String(error.message).includes('UNIQUE')) {

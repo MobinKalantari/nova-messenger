@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:crypto/crypto.dart' as nova_crypto;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -406,6 +407,16 @@ class AuthController extends Notifier<AuthState> {
       if (displayName != null) 'displayName': displayName,
       if (bio != null) 'bio': bio,
       if (username != null) 'username': username,
+    });
+    final user = User.fromJson(data['user'] as Map<String, dynamic>);
+    await LocalDb.instance.setValue('current_user', jsonEncode(user.toJson()));
+    state = state.copyWith(user: user);
+  }
+
+  Future<void> updateStatus(String customStatus, String customStatusEmoji) async {
+    final data = await _api.request('PATCH', '/me/status', body: {
+      'customStatus': customStatus,
+      'customStatusEmoji': customStatusEmoji,
     });
     final user = User.fromJson(data['user'] as Map<String, dynamic>);
     await LocalDb.instance.setValue('current_user', jsonEncode(user.toJson()));
@@ -931,6 +942,10 @@ class ChatState {
   Map<String, Uint8List> mediaCache = {};
   List<AppNotification> notifications = [];
   List<CallRecord> calls = [];
+  List<StoryGroup> storyGroups = [];
+  List<ChatFolder> folders = [];
+  List<StickerPack> stickerPacks = [];
+  List<GifItem> gifs = [];
   String? activeConversationId;
 
   ChatState clone() => ChatState()
@@ -943,6 +958,10 @@ class ChatState {
     ..mediaCache = mediaCache
     ..notifications = notifications
     ..calls = calls
+    ..storyGroups = storyGroups
+    ..folders = folders
+    ..stickerPacks = stickerPacks
+    ..gifs = gifs
     ..activeConversationId = activeConversationId;
 
   Conversation? conversationById(String id) {
@@ -988,6 +1007,8 @@ class ChatController extends Notifier<ChatState> {
       unawaited(flushOutbox());
       unawaited(refreshConversations());
       unawaited(refreshCalls());
+      unawaited(refreshStories());
+      unawaited(refreshFolders());
       unawaited(ref.read(callProvider.notifier).onReconnected());
     };
     final token = _api.accessToken;
@@ -997,6 +1018,10 @@ class ChatController extends Notifier<ChatState> {
     await refreshConversations();
     await flushOutbox();
     await refreshCalls();
+    unawaited(refreshStories());
+    unawaited(refreshFolders());
+    unawaited(refreshStickers());
+    unawaited(refreshGifs());
     state.loading = false;
     _touch();
   }
@@ -1076,6 +1101,25 @@ class ChatController extends Notifier<ChatState> {
     if (m.type == 'contact') {
       final payload = <String, dynamic>{'t': 'contact', 'name': m.contactCard?['name'], 'userId': m.contactCard?['userId']};
       return m.copyWith(plaintext: m.body, payload: payload);
+    }
+    if (m.type == 'poll') {
+      final poll = m.poll ?? const <String, dynamic>{};
+      final q = (poll['question'] ?? m.body).toString();
+      final payload = <String, dynamic>{
+        't': 'poll',
+        'text': q,
+        'question': q,
+        'options': ((poll['options'] as List?) ?? const []).map((e) => e.toString()).toList(),
+        'counts': ((poll['counts'] as List?) ?? const []).map((e) => (e as num).toInt()).toList(),
+        'totalVotes': ((poll['totalVotes'] as num?) ?? 0).toInt(),
+        'myVotes': ((poll['myVotes'] as List?) ?? const []).map((e) => (e as num).toInt()).toList(),
+        'multiple': poll['multiple'] == true,
+        'anonymous': poll['anonymous'] == true,
+      };
+      return m.copyWith(plaintext: q, payload: payload);
+    }
+    if (m.type == 'sticker' && !m.body.startsWith('{')) {
+      return m.copyWith(plaintext: '', payload: <String, dynamic>{'t': 'sticker', 'text': '', 'emoji': m.body});
     }
     if (m.body.startsWith('{')) {
       try {
@@ -1204,6 +1248,17 @@ class ChatController extends Notifier<ChatState> {
         final data = event['data'];
         if (data is Map<String, dynamic>) unawaited(ref.read(callProvider.notifier).handleSignal(data));
         break;
+      case 'poll.updated':
+        final messageId = event['messageId'] as String?;
+        final convId = event['conversationId'] as String?;
+        final poll = event['poll'];
+        if (messageId != null && convId != null && poll is Map<String, dynamic>) {
+          _applyPoll(convId, messageId, poll, keepMyVotes: true);
+        }
+        break;
+      case 'stories.updated':
+        unawaited(refreshStories());
+        break;
       default:
         break;
     }
@@ -1290,6 +1345,9 @@ class ChatController extends Notifier<ChatState> {
         'file' => '📎',
         'location' => '📍',
         'contact' => '👤',
+        'gif' => 'GIF',
+        'sticker' => (m.payload?['emoji'] ?? '🎨').toString(),
+        'poll' => '📊',
         _ => m.plaintext ?? '',
       };
     }
@@ -1531,12 +1589,60 @@ class ChatController extends Notifier<ChatState> {
     await _sendPayload(conversationId, {'t': 'contact', 'text': '', 'name': name, if (userId != null) 'userId': userId});
   }
 
+  Future<void> sendPoll(String conversationId, String question, List<String> options, {bool multiple = false}) async {
+    await _sendPayload(conversationId, {
+      't': 'poll',
+      'text': question,
+      'question': question,
+      'options': options,
+      'multiple': multiple,
+      'anonymous': false,
+    });
+  }
+
+  Future<void> votePoll(Message message, int optionIndex) async {
+    try {
+      final res = await _api.request('POST', '/messages/${message.id}/poll/votes', body: {'optionIndex': optionIndex});
+      final poll = res['poll'] as Map<String, dynamic>;
+      _applyPoll(message.conversationId, message.id, poll);
+    } catch (_) {}
+  }
+
+  void _applyPoll(String conversationId, String messageId, Map<String, dynamic> poll, {bool keepMyVotes = false}) {
+    final list = state.messages[conversationId];
+    if (list == null) return;
+    final idx = list.indexWhere((m) => m.id == messageId);
+    if (idx < 0) return;
+    final old = list[idx];
+    final options = ((poll['options'] as List?) ?? const []).map((e) => e.toString()).toList();
+    final counts = ((poll['counts'] as List?) ?? const []).map((e) => (e as num).toInt()).toList();
+    final incomingVotes = ((poll['myVotes'] as List?) ?? const []).map((e) => (e as num).toInt()).toList();
+    final existingVotes = ((old.payload?['myVotes'] as List?) ?? const []).map((e) => (e as num).toInt()).toList();
+    final question = (poll['question'] ?? old.plaintext ?? '').toString();
+    final payload = <String, dynamic>{
+      't': 'poll',
+      'text': question,
+      'question': question,
+      'options': options,
+      'counts': counts,
+      'totalVotes': ((poll['totalVotes'] as num?) ?? 0).toInt(),
+      'myVotes': keepMyVotes ? existingVotes : incomingVotes,
+      'multiple': poll['multiple'] == true,
+      'anonymous': poll['anonymous'] == true,
+    };
+    list[idx] = old.copyWith(payload: payload, plaintext: question);
+    unawaited(_local.saveMessage(list[idx]));
+    _touch();
+  }
+
   Future<void> sendFile(
     String conversationId, {
     required Uint8List bytes,
     required String fileName,
     required String mime,
     String? caption,
+    String? kindOverride,
+    Map<String, dynamic>? extra,
   }) async {
     state.uploading = true;
     _touch();
@@ -1550,10 +1656,11 @@ class ChatController extends Notifier<ChatState> {
         encrypted: true,
       );
       final attachment = uploaded['attachment'] as Map<String, dynamic>;
-      final kind = kindForMime(mime);
+      final kind = kindOverride ?? kindForMime(mime);
       await _sendPayload(conversationId, {
         't': kind,
         'text': caption ?? '',
+        ...?extra,
         'a': {
           'id': attachment['id'],
           'fileName': fileName,
@@ -1567,6 +1674,18 @@ class ChatController extends Notifier<ChatState> {
       state.uploading = false;
       _touch();
     }
+  }
+
+  Future<void> sendVoice(String conversationId, Uint8List bytes, int durationMs) async {
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    await sendFile(
+      conversationId,
+      bytes: bytes,
+      fileName: 'voice_$ts.m4a',
+      mime: 'audio/mp4',
+      kindOverride: 'audio',
+      extra: {'voice': true, 'dur': durationMs},
+    );
   }
 
   /// Forwards a message by loading its clear content and sending it again through the normal
@@ -1617,7 +1736,7 @@ class ChatController extends Notifier<ChatState> {
     Map<String, dynamic>? requestBody;
     bool encrypted = false;
 
-    if (conv.isPrivate && conv.peer != null) {
+    if (conv.isPrivate && conv.peer != null && kind != 'poll') {
       final devices = await _devicesForEncryption(conv.peer!.id);
       final envelope = await CryptoService.instance.encryptForDevices(payloadJson, devices);
       if (envelope != null) {
@@ -1655,10 +1774,31 @@ class ChatController extends Notifier<ChatState> {
             'encrypted': false,
           });
           break;
+        case 'poll':
+          base.addAll({
+            'type': 'poll',
+            'body': text,
+            'poll': {
+              'question': payload['question'] ?? text,
+              'options': payload['options'] ?? const [],
+              'multiple': payload['multiple'] == true,
+              'anonymous': payload['anonymous'] == true,
+            },
+            'encrypted': false,
+          });
+          break;
+        case 'sticker':
+          final stickerAtt = payload['a'] as Map<String, dynamic>?;
+          if (stickerAtt != null) {
+            base.addAll({'type': 'sticker', 'body': payloadJson, 'attachmentId': stickerAtt['id'], 'encrypted': false});
+          } else {
+            base.addAll({'type': 'sticker', 'body': (payload['emoji'] ?? '') as String, 'encrypted': false});
+          }
+          break;
         default:
           final a = payload['a'] as Map<String, dynamic>;
           base.addAll({
-            'type': kind == 'audio' ? 'audio' : kind,
+            'type': kind,
             'body': payloadJson,
             'attachmentId': a['id'],
             'encrypted': false,
@@ -2017,6 +2157,180 @@ class ChatController extends Notifier<ChatState> {
     }
   }
 
+  // ---- Stories ----
+
+  Future<void> refreshStories() async {
+    try {
+      final res = await _api.request('GET', '/stories');
+      state.storyGroups = ((res['groups'] as List?) ?? [])
+          .map((g) => StoryGroup.fromJson(g as Map<String, dynamic>))
+          .toList();
+      _touch();
+    } catch (_) {}
+  }
+
+  Future<void> postTextStory(String content, String background) async {
+    await _api.request('POST', '/stories', body: {'type': 'text', 'content': content, 'background': background});
+    await refreshStories();
+  }
+
+  Future<void> postImageStory(Uint8List bytes, String fileName, String mime, {String caption = ''}) async {
+    final self = await startSelfChat();
+    final blob = await CryptoService.instance.encryptBytes(bytes);
+    final uploaded = await _api.uploadFile(
+      conversationId: self.id,
+      bytes: blob.cipherBytes,
+      fileName: fileName,
+      mime: mime,
+      encrypted: true,
+    );
+    final attachment = uploaded['attachment'] as Map<String, dynamic>;
+    final content = jsonEncode({'k': blob.keyBase64, 'n': blob.nonceBase64, 'c': caption});
+    await _api.request('POST', '/stories', body: {'type': 'image', 'attachmentId': attachment['id'], 'content': content});
+    await refreshStories();
+  }
+
+  Future<void> viewStory(String storyId) async {
+    try {
+      await _api.request('POST', '/stories/$storyId/view');
+    } catch (_) {}
+  }
+
+  Future<void> deleteStory(String storyId) async {
+    await _api.request('DELETE', '/stories/$storyId');
+    await refreshStories();
+  }
+
+  // ---- Chat folders ----
+
+  Future<void> refreshFolders() async {
+    try {
+      final res = await _api.request('GET', '/folders');
+      state.folders = ((res['folders'] as List?) ?? []).map((f) => ChatFolder.fromJson(f as Map<String, dynamic>)).toList();
+      _touch();
+    } catch (_) {}
+  }
+
+  Future<ChatFolder> createFolder(String name, {List<String> conversationIds = const []}) async {
+    final res = await _api.request('POST', '/folders', body: {'name': name, 'conversationIds': conversationIds});
+    final folder = ChatFolder.fromJson(res['folder'] as Map<String, dynamic>);
+    state.folders = [...state.folders, folder];
+    _touch();
+    return folder;
+  }
+
+  void _replaceFolder(ChatFolder folder) {
+    final idx = state.folders.indexWhere((f) => f.id == folder.id);
+    if (idx >= 0) {
+      state.folders[idx] = folder;
+    } else {
+      state.folders.add(folder);
+    }
+    _touch();
+  }
+
+  Future<void> renameFolder(String folderId, String name) async {
+    final res = await _api.request('PATCH', '/folders/$folderId', body: {'name': name});
+    _replaceFolder(ChatFolder.fromJson(res['folder'] as Map<String, dynamic>));
+  }
+
+  Future<void> deleteFolder(String folderId) async {
+    await _api.request('DELETE', '/folders/$folderId');
+    state.folders = state.folders.where((f) => f.id != folderId).toList();
+    _touch();
+  }
+
+  Future<void> addConversationToFolder(String folderId, String conversationId) async {
+    final res = await _api.request('POST', '/folders/$folderId/chats', body: {'conversationId': conversationId});
+    _replaceFolder(ChatFolder.fromJson(res['folder'] as Map<String, dynamic>));
+  }
+
+  Future<void> removeConversationFromFolder(String folderId, String conversationId) async {
+    final res = await _api.request('DELETE', '/folders/$folderId/chats/$conversationId');
+    _replaceFolder(ChatFolder.fromJson(res['folder'] as Map<String, dynamic>));
+  }
+
+  // ---- Stickers ----
+
+  Future<void> refreshStickers() async {
+    try {
+      final res = await _api.request('GET', '/sticker-packs');
+      state.stickerPacks = ((res['packs'] as List?) ?? []).map((p) => StickerPack.fromJson(p as Map<String, dynamic>)).toList();
+      _touch();
+    } catch (_) {}
+  }
+
+  Future<StickerPack> createStickerPack(String name) async {
+    final res = await _api.request('POST', '/sticker-packs', body: {'name': name});
+    final pack = StickerPack.fromJson(res['pack'] as Map<String, dynamic>);
+    state.stickerPacks = [...state.stickerPacks, pack];
+    _touch();
+    return pack;
+  }
+
+  Future<void> addEmojiSticker(String packId, String emoji) async {
+    await _api.request('POST', '/sticker-packs/$packId/stickers', body: {'emoji': emoji});
+    await refreshStickers();
+  }
+
+  Future<void> addImageSticker(String packId, Uint8List bytes, String fileName, String mime) async {
+    final self = await startSelfChat();
+    final uploaded = await _api.uploadFile(conversationId: self.id, bytes: bytes, fileName: fileName, mime: mime, encrypted: false);
+    final attachment = uploaded['attachment'] as Map<String, dynamic>;
+    await _api.request('POST', '/sticker-packs/$packId/stickers', body: {'attachmentId': attachment['id']});
+    await refreshStickers();
+  }
+
+  Future<void> deleteSticker(String stickerId) async {
+    await _api.request('DELETE', '/stickers/$stickerId');
+    await refreshStickers();
+  }
+
+  Future<void> deleteStickerPack(String packId) async {
+    await _api.request('DELETE', '/sticker-packs/$packId');
+    await refreshStickers();
+  }
+
+  Future<void> sendSticker(String conversationId, StickerItem sticker) async {
+    if (sticker.emoji.isNotEmpty) {
+      await _sendPayload(conversationId, {'t': 'sticker', 'text': '', 'emoji': sticker.emoji});
+      return;
+    }
+    final attachmentId = sticker.attachmentId;
+    if (attachmentId == null) return;
+    final bytes = await _api.downloadFile(attachmentId);
+    await sendFile(conversationId, bytes: bytes, fileName: 'sticker.png', mime: 'image/png', kindOverride: 'sticker');
+  }
+
+  // ---- GIFs ----
+
+  Future<void> refreshGifs() async {
+    try {
+      final res = await _api.request('GET', '/me/gifs');
+      state.gifs = ((res['gifs'] as List?) ?? []).map((g) => GifItem.fromJson(g as Map<String, dynamic>)).toList();
+      _touch();
+    } catch (_) {}
+  }
+
+  Future<void> addGif(Uint8List bytes, String fileName, {String title = ''}) async {
+    final self = await startSelfChat();
+    final uploaded = await _api.uploadFile(conversationId: self.id, bytes: bytes, fileName: fileName, mime: 'image/gif', encrypted: false);
+    final attachment = uploaded['attachment'] as Map<String, dynamic>;
+    await _api.request('POST', '/me/gifs', body: {'attachmentId': attachment['id'], 'title': title});
+    await refreshGifs();
+  }
+
+  Future<void> deleteGif(String gifId) async {
+    await _api.request('DELETE', '/me/gifs/$gifId');
+    await refreshGifs();
+  }
+
+  Future<void> sendGif(String conversationId, GifItem gif) async {
+    final bytes = await _api.downloadFile(gif.attachmentId);
+    final name = gif.title.isEmpty ? 'nova.gif' : '${gif.title.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')}.gif';
+    await sendFile(conversationId, bytes: bytes, fileName: name, mime: 'image/gif', kindOverride: 'gif');
+  }
+
   Future<Uint8List?> loadMedia(Message message) async {
     final payload = message.payload;
     final a = payload?['a'] as Map<String, dynamic>?;
@@ -2064,5 +2378,77 @@ class ChatController extends Notifier<ChatState> {
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// App lock (PIN)
+// ---------------------------------------------------------------------------
+
+class AppLockState {
+  final bool ready;
+  final bool enabled;
+  final bool locked;
+  const AppLockState({this.ready = false, this.enabled = false, this.locked = false});
+  AppLockState copyWith({bool? ready, bool? enabled, bool? locked}) => AppLockState(
+        ready: ready ?? this.ready,
+        enabled: enabled ?? this.enabled,
+        locked: locked ?? this.locked,
+      );
+}
+
+class AppLockController extends Notifier<AppLockState> {
+  @override
+  AppLockState build() {
+    unawaited(_load());
+    return const AppLockState();
+  }
+
+  static String _hash(String pin, String salt) => nova_crypto.sha256.convert(utf8.encode('nova-lock:$salt:$pin')).toString();
+
+  Future<void> _load() async {
+    final hash = await secureStore.read(key: 'nova_lock_hash');
+    final salt = await secureStore.read(key: 'nova_lock_salt');
+    final enabled = hash != null && salt != null;
+    state = AppLockState(ready: true, enabled: enabled, locked: enabled);
+  }
+
+  Future<void> setPin(String pin) async {
+    final salt = randomClientId();
+    await secureStore.write(key: 'nova_lock_salt', value: salt);
+    await secureStore.write(key: 'nova_lock_hash', value: _hash(pin, salt));
+    state = state.copyWith(ready: true, enabled: true, locked: false);
+  }
+
+  Future<bool> disable(String pin) async {
+    final hash = await secureStore.read(key: 'nova_lock_hash');
+    final salt = await secureStore.read(key: 'nova_lock_salt');
+    if (hash == null || salt == null) return true;
+    if (_hash(pin, salt) != hash) return false;
+    await secureStore.delete(key: 'nova_lock_hash');
+    await secureStore.delete(key: 'nova_lock_salt');
+    state = state.copyWith(ready: true, enabled: false, locked: false);
+    return true;
+  }
+
+  Future<bool> verify(String pin) async {
+    final hash = await secureStore.read(key: 'nova_lock_hash');
+    final salt = await secureStore.read(key: 'nova_lock_salt');
+    if (hash == null || salt == null) return true;
+    return _hash(pin, salt) == hash;
+  }
+
+  Future<bool> unlock(String pin) async {
+    if (await verify(pin)) {
+      state = state.copyWith(locked: false);
+      return true;
+    }
+    return false;
+  }
+
+  void lock() {
+    if (state.enabled) state = state.copyWith(locked: true);
+  }
+}
+
+final appLockProvider = NotifierProvider<AppLockController, AppLockState>(AppLockController.new);
 
 final chatProvider = NotifierProvider<ChatController, ChatState>(ChatController.new);

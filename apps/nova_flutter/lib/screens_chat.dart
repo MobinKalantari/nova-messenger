@@ -2,15 +2,20 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 
 import 'core.dart';
 import 'data.dart';
 import 'models.dart';
+import 'screens_features.dart';
 import 'screens_misc.dart';
 import 'state.dart';
 import 'widgets.dart';
@@ -26,6 +31,11 @@ class ChatScreen extends ConsumerStatefulWidget {
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _text = TextEditingController();
   final _scroll = ScrollController();
+  final AudioRecorder _recorder = AudioRecorder();
+  bool _recording = false;
+  DateTime? _recordStartedAt;
+  Timer? _recordTimer;
+  Duration _recordElapsed = Duration.zero;
   Message? _replyTo;
   Message? _editing;
   int _lastMessageCount = 0;
@@ -33,6 +43,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    _text.addListener(() {
+      if (mounted) setState(() {});
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final notifier = ref.read(chatProvider.notifier);
       notifier.setActiveConversation(widget.conversationId);
@@ -43,9 +56,68 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   void dispose() {
     ref.read(chatProvider.notifier).setActiveConversation(null);
+    _recordTimer?.cancel();
+    unawaited(_recorder.dispose());
     _text.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  Future<void> _startRecording() async {
+    final s = ref.read(settingsProvider).s;
+    try {
+      final allowed = await _recorder.hasPermission();
+      if (!allowed) {
+        if (mounted) showSnack(context, s.fa ? 'دسترسی میکروفون داده نشد' : 'Microphone permission was denied');
+        return;
+      }
+      final dir = await getTemporaryDirectory();
+      final path = p.join(dir.path, 'nova_voice_${DateTime.now().millisecondsSinceEpoch}.m4a');
+      await _recorder.start(const RecordConfig(encoder: AudioEncoder.aacLc), path: path);
+      _recordTimer?.cancel();
+      setState(() {
+        _recording = true;
+        _recordStartedAt = DateTime.now();
+        _recordElapsed = Duration.zero;
+      });
+      _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted || _recordStartedAt == null) return;
+        setState(() => _recordElapsed = DateTime.now().difference(_recordStartedAt!));
+      });
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e, s));
+    }
+  }
+
+  Future<void> _stopRecording({required bool send}) async {
+    _recordTimer?.cancel();
+    final startedAt = _recordStartedAt;
+    String? path;
+    try {
+      path = await _recorder.stop();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _recording = false;
+      _recordStartedAt = null;
+      _recordElapsed = Duration.zero;
+    });
+    if (path == null) return;
+    if (!send) {
+      try {
+        await File(path).delete();
+      } catch (_) {}
+      return;
+    }
+    final s = ref.read(settingsProvider).s;
+    try {
+      final bytes = await File(path).readAsBytes();
+      if (bytes.isEmpty) return;
+      final duration = startedAt == null ? 0 : DateTime.now().difference(startedAt).inMilliseconds;
+      await ref.read(chatProvider.notifier).sendVoice(widget.conversationId, bytes, duration);
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e, s));
+    }
   }
 
   void _scrollToBottom({bool force = false}) {
@@ -155,6 +227,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 _pickFile();
               }),
             ],
+            ListTile(
+              leading: const Icon(Icons.poll_outlined),
+              title: Text(s.fa ? 'نظرسنجی' : 'Poll'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                showPollDialog(context, ref, widget.conversationId);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.emoji_emotions_outlined),
+              title: Text(s.fa ? 'استیکر' : 'Sticker'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                showStickerPicker(context, ref, widget.conversationId);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.gif_box_outlined),
+              title: Text('GIF'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                showGifPicker(context, ref, widget.conversationId);
+              },
+            ),
             ListTile(leading: const Icon(Icons.location_on_outlined), title: Text(s.call('location')), onTap: () {
               Navigator.pop(sheetContext);
               _shareLocation();
@@ -569,7 +665,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(conv.isSelf ? s.call('savedMessages') : conv.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(conv.isSelf ? s.call('savedMessages') : conv.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                      ),
+                      if (conv.isPrivate && conv.peer?.isVerified == true)
+                        const Padding(
+                          padding: EdgeInsets.only(left: 4),
+                          child: Icon(Icons.verified_rounded, color: NovaColors.cyan, size: 16),
+                        ),
+                    ],
+                  ),
                   Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: typing ? NovaColors.cyan : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55))),
                 ],
               ),
@@ -829,34 +936,74 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 padding: EdgeInsets.only(bottom: 6),
                 child: LinearProgressIndicator(minHeight: 3, color: NovaColors.cyan),
               ),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                IconButton(
-                  icon: const Icon(Icons.add_circle_outline_rounded),
-                  color: NovaColors.violet,
-                  onPressed: _showAttachSheet,
+            if (_recording)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  children: [
+                    const SizedBox(width: 8),
+                    const Icon(Icons.fiber_manual_record_rounded, color: NovaColors.danger, size: 16),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${_recordElapsed.inMinutes}:${(_recordElapsed.inSeconds % 60).toString().padLeft(2, '0')}',
+                      style: const TextStyle(fontWeight: FontWeight.w700, textDirection: TextDirection.ltr),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(s.fa ? 'در حال ضبط پیام صوتی...' : 'Recording voice message...', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.grey))),
+                    IconButton(
+                      tooltip: s.call('cancel'),
+                      icon: const Icon(Icons.delete_outline_rounded, color: NovaColors.danger),
+                      onPressed: () => _stopRecording(send: false),
+                    ),
+                    Container(
+                      decoration: const BoxDecoration(gradient: NovaColors.brandGradient, shape: BoxShape.circle),
+                      child: IconButton(
+                        icon: const Icon(Icons.send_rounded, color: Colors.white, size: 20),
+                        onPressed: () => _stopRecording(send: true),
+                      ),
+                    ),
+                  ],
                 ),
-                Expanded(
-                  child: TextField(
-                    controller: _text,
-                    minLines: 1,
-                    maxLines: 5,
-                    textInputAction: TextInputAction.newline,
-                    onChanged: (v) => ref.read(chatProvider.notifier).onComposerChanged(widget.conversationId, v.trim().isNotEmpty),
-                    decoration: InputDecoration(hintText: s.call('sendMessage'), isDense: true, contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12)),
+              )
+            else
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.add_circle_outline_rounded),
+                    color: NovaColors.violet,
+                    onPressed: _showAttachSheet,
                   ),
-                ),
-                const SizedBox(width: 6),
-                Container(
-                  decoration: const BoxDecoration(gradient: NovaColors.brandGradient, shape: BoxShape.circle),
-                  child: IconButton(
-                    icon: Icon(editingVisible ? Icons.check_rounded : Icons.send_rounded, color: Colors.white, size: 20),
-                    onPressed: _send,
+                  Expanded(
+                    child: TextField(
+                      controller: _text,
+                      minLines: 1,
+                      maxLines: 5,
+                      textInputAction: TextInputAction.newline,
+                      onChanged: (v) => ref.read(chatProvider.notifier).onComposerChanged(widget.conversationId, v.trim().isNotEmpty),
+                      decoration: InputDecoration(hintText: s.call('sendMessage'), isDense: true, contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12)),
+                    ),
                   ),
-                ),
-              ],
-            ),
+                  const SizedBox(width: 6),
+                  if (_text.text.trim().isEmpty && !editingVisible)
+                    Container(
+                      decoration: const BoxDecoration(gradient: NovaColors.accentGradient, shape: BoxShape.circle),
+                      child: IconButton(
+                        tooltip: s.fa ? 'پیام صوتی' : 'Voice message',
+                        icon: const Icon(Icons.mic_rounded, color: Colors.white, size: 20),
+                        onPressed: _startRecording,
+                      ),
+                    )
+                  else
+                    Container(
+                      decoration: const BoxDecoration(gradient: NovaColors.brandGradient, shape: BoxShape.circle),
+                      child: IconButton(
+                        icon: Icon(editingVisible ? Icons.check_rounded : Icons.send_rounded, color: Colors.white, size: 20),
+                        onPressed: _send,
+                      ),
+                    ),
+                ],
+              ),
           ],
         ),
       ),
@@ -1066,8 +1213,18 @@ class _BubbleContent extends StatelessWidget {
             if (caption.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(caption, style: TextStyle(fontSize: 14, color: textColor))),
           ],
         );
-      case 'video':
       case 'audio':
+        if (payload?['voice'] == true) {
+          return _VoiceBubble(message: m, isMine: isMine, textColor: textColor, s: s);
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _FileCard(message: m, kind: kind, payload: payload, isMine: isMine, textColor: textColor, s: s),
+            if (caption.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(caption, style: TextStyle(fontSize: 14, color: textColor))),
+          ],
+        );
+      case 'video':
       case 'file':
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1076,6 +1233,14 @@ class _BubbleContent extends StatelessWidget {
             if (caption.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(caption, style: TextStyle(fontSize: 14, color: textColor))),
           ],
         );
+      case 'poll':
+        return _PollView(message: m, payload: payload ?? const <String, dynamic>{}, isMine: isMine, textColor: textColor, s: s);
+      case 'sticker':
+        final emoji = (payload?['emoji'] ?? '').toString();
+        if (emoji.isNotEmpty) return Text(emoji, style: const TextStyle(fontSize: 54, height: 1.2));
+        return _MediaThumb(message: m, s: s);
+      case 'gif':
+        return _MediaThumb(message: m, s: s);
       case 'location':
         final lat = payload?['lat'] ?? m.location?['lat'];
         final lng = payload?['lng'] ?? m.location?['lng'];
@@ -1231,6 +1396,218 @@ class _FileCardState extends ConsumerState<_FileCard> {
                   onPressed: _save,
                 ),
         ],
+      ),
+    );
+  }
+}
+
+class _VoiceBubble extends ConsumerStatefulWidget {
+  final Message message;
+  final bool isMine;
+  final Color textColor;
+  final NovaStrings s;
+  const _VoiceBubble({required this.message, required this.isMine, required this.textColor, required this.s});
+
+  @override
+  ConsumerState<_VoiceBubble> createState() => _VoiceBubbleState();
+}
+
+class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
+  final AudioPlayer _player = AudioPlayer();
+  bool _ready = false;
+  bool _playing = false;
+  bool _loading = false;
+  double _speed = 1.0;
+
+  @override
+  void dispose() {
+    _player.dispose();
+    super.dispose();
+  }
+
+  Future<void> _toggle() async {
+    final s = widget.s;
+    if (_playing) {
+      await _player.pause();
+      if (mounted) setState(() => _playing = false);
+      return;
+    }
+    try {
+      if (!_ready) {
+        setState(() => _loading = true);
+        final bytes = await ref.read(chatProvider.notifier).loadMedia(widget.message);
+        if (bytes == null) {
+          if (mounted) {
+            setState(() => _loading = false);
+            showSnack(context, s.fa ? 'فایل صوتی در دسترس نیست' : 'Voice file is not available');
+          }
+          return;
+        }
+        final dir = await getTemporaryDirectory();
+        final file = File(p.join(dir.path, 'nova_voice_${widget.message.id}.m4a'));
+        await file.writeAsBytes(bytes);
+        await _player.setSource(DeviceFileSource(file.path));
+        _ready = true;
+      }
+      await _player.setPlaybackRate(_speed);
+      await _player.resume();
+      if (mounted) {
+        setState(() {
+          _playing = true;
+          _loading = false;
+        });
+      }
+      unawaited(_player.onPlayerComplete.first.then((_) {
+        if (mounted) setState(() => _playing = false);
+      }));
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _playing = false;
+        });
+        showSnack(context, widget.s.fa ? 'پخش صدا ناموفق بود' : 'Playback failed');
+      }
+    }
+  }
+
+  void _cycleSpeed() {
+    setState(() => _speed = _speed == 1.0 ? 1.5 : (_speed == 1.5 ? 2.0 : 1.0));
+    if (_playing) unawaited(_player.setPlaybackRate(_speed));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dur = (widget.message.payload?['dur'] as num?)?.toInt() ?? 0;
+    final seconds = (dur / 1000).round();
+    final label = '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          icon: _loading
+              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+              : Icon(
+                  _playing ? Icons.pause_circle_filled_rounded : Icons.play_circle_fill_rounded,
+                  size: 36,
+                  color: widget.isMine ? Colors.white : NovaColors.violet,
+                ),
+          onPressed: _loading ? null : _toggle,
+        ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.graphic_eq_rounded, size: 20, color: widget.isMine ? Colors.white : NovaColors.violet),
+            Text(label, style: TextStyle(fontSize: 10, color: widget.textColor), textDirection: TextDirection.ltr),
+          ],
+        ),
+        const SizedBox(width: 6),
+        GestureDetector(
+          onTap: _cycleSpeed,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: widget.isMine ? Colors.white24 : NovaColors.violet.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text('${_speed}x', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: widget.textColor)),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PollView extends ConsumerWidget {
+  final Message message;
+  final Map<String, dynamic> payload;
+  final bool isMine;
+  final Color textColor;
+  final NovaStrings s;
+  const _PollView({required this.message, required this.payload, required this.isMine, required this.textColor, required this.s});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final question = (payload['question'] ?? payload['text'] ?? '').toString();
+    final options = ((payload['options'] as List?) ?? const []).map((e) => e.toString()).toList();
+    final counts = ((payload['counts'] as List?) ?? const []).map((e) => (e as num).toInt()).toList();
+    final myVotes = ((payload['myVotes'] as List?) ?? const []).map((e) => (e as num).toInt()).toSet();
+    final total = (payload['totalVotes'] as num?)?.toInt() ?? 0;
+    final multiple = payload['multiple'] == true;
+    final locked = message.id.startsWith('local_');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.poll_rounded, size: 16, color: isMine ? Colors.white : NovaColors.violet),
+            const SizedBox(width: 6),
+            Text(s.fa ? 'نظرسنجی' : 'Poll', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: isMine ? Colors.white70 : NovaColors.violet)),
+            if (multiple)
+              Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: Text(s.fa ? 'چند گزینه‌ای' : 'multiple', style: TextStyle(fontSize: 10, color: isMine ? Colors.white70 : Colors.grey)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(question, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: textColor)),
+        const SizedBox(height: 8),
+        for (var i = 0; i < options.length; i++) _option(context, ref, i, options[i], counts, myVotes, total, locked),
+        Text('$total ${s.fa ? 'رأی' : 'votes'}', style: TextStyle(fontSize: 11, color: isMine ? Colors.white70 : Colors.grey)),
+      ],
+    );
+  }
+
+  Widget _option(BuildContext context, WidgetRef ref, int index, String label, List<int> counts, Set<int> myVotes, int total, bool locked) {
+    final count = index < counts.length ? counts[index] : 0;
+    final fraction = total > 0 ? (count / total).clamp(0.0, 1.0) : 0.0;
+    final selected = myVotes.contains(index);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: locked ? null : () => ref.read(chatProvider.notifier).votePoll(message, index),
+        child: Container(
+          width: 220,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: isMine ? Colors.white.withValues(alpha: selected ? 0.30 : 0.14) : NovaColors.violet.withValues(alpha: selected ? 0.20 : 0.07),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: selected ? (isMine ? Colors.white : NovaColors.violet) : Colors.transparent),
+          ),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: FractionallySizedBox(
+                    heightFactor: 1,
+                    widthFactor: fraction,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: isMine ? Colors.white.withValues(alpha: 0.18) : NovaColors.violet.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Row(
+                children: [
+                  Icon(selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded, size: 16, color: isMine ? Colors.white : NovaColors.violet),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(label, style: TextStyle(fontSize: 13, color: textColor, fontWeight: selected ? FontWeight.w700 : FontWeight.w400)),
+                  ),
+                  Text('$count', style: TextStyle(fontSize: 11, color: isMine ? Colors.white70 : Colors.grey)),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
