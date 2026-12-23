@@ -128,7 +128,14 @@ class SettingsController extends Notifier<AppSettings> {
       if (raw != null) {
         final loaded = AppSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
         state = loaded;
-        if (loaded.serverUrl.isNotEmpty) ApiClient.instance.baseUrl = loaded.serverUrl;
+        // A build-time URL (NOVA_SERVER_URL) always wins over a saved override,
+        // so an old cached address can never break the connection.
+        if (ApiClient.envServerUrl.isEmpty && loaded.serverUrl.isNotEmpty) {
+          ApiClient.instance.baseUrl = loaded.serverUrl;
+        } else if (loaded.serverUrl.isNotEmpty) {
+          state = loaded.copyWith(serverUrl: '');
+          unawaited(LocalDb.instance.setValue('settings', jsonEncode(state.toJson())));
+        }
       }
     } catch (_) {}
   }
@@ -136,7 +143,9 @@ class SettingsController extends Notifier<AppSettings> {
   Future<void> update(AppSettings Function(AppSettings) fn) async {
     state = fn(state);
     await LocalDb.instance.setValue('settings', jsonEncode(state.toJson()));
-    if (state.serverUrl.isNotEmpty) ApiClient.instance.baseUrl = state.serverUrl;
+    if (ApiClient.envServerUrl.isEmpty && state.serverUrl.isNotEmpty) {
+      ApiClient.instance.baseUrl = state.serverUrl;
+    }
     if (ApiClient.instance.accessToken != null) {
       unawaited(_syncToServer());
     }
@@ -437,6 +446,7 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> setServerUrl(String url) async {
+    if (ApiClient.envServerUrl.isNotEmpty) return; // fixed at build time
     final normalized = url.trim().replaceAll(RegExp(r'/+$'), '');
     if (normalized.isEmpty) return;
     ApiClient.instance.baseUrl = normalized;

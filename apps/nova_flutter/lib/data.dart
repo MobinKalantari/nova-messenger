@@ -35,8 +35,9 @@ class ApiClient {
   Future<void> Function(String accessToken, String? refreshToken)? onTokensChanged;
   Future<bool>? _refreshing;
 
+  static const String envServerUrl = String.fromEnvironment('NOVA_SERVER_URL');
   static String get defaultServerUrl {
-    const fromEnv = String.fromEnvironment('NOVA_SERVER_URL');
+    const fromEnv = envServerUrl;
     if (fromEnv.isNotEmpty) return fromEnv;
     try {
       if (Platform.isAndroid) return 'http://10.0.2.2:8787';
