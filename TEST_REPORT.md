@@ -1,6 +1,6 @@
 # NOVA Messenger — Test Report
 
-Date: December 23, 2026. Commit: `0da1d03` (main), docs `8dbe474`.
+Date: December 23, 2026. Commit: `456532f` (main), docs `dcd3db0`.
 
 ## 1. Backend automated tests
 
@@ -32,10 +32,10 @@ Command: `cd backend && npm test` (`node --test --test-force-exit "tests/*.test.
 ## 2. Client build and static checks
 
 - CI run `51314357979`: `flutter pub get` success (new deps resolved: `qr_flutter`, `record`, `audioplayers`, `crypto`), `flutter analyze --no-fatal-infos` **success** (0 errors, 0 warnings).
-- Build apps run `51314992577`: **success**
+- Build apps run `51324052214`: **success** (cloud URL `https://nova-messenger.apps.bot-hosting.cloud`)
   - `android-apk`: `dist/NOVA-Messenger-test.apk` (99.6 MB)
-  - `windows-app`: `dist/NOVA-Messenger-windows.zip` (23.9 MB)
-  - `android-aab`: built by the workflow but not downloaded in this round (slow artifact download); run `bash dist/tools/download_artifacts.sh 51314992577` to fetch it.
+  - `windows-app`: `dist/NOVA-Messenger-windows.zip` (23.8 MB)
+  - `android-aab`: built by the workflow; not downloaded (slow artifact download).
 - Build input: `server_url=http://192.168.1.102:8787` (LAN fallback; see `DEPLOYMENT.md`).
 
 ## 3. Public HTTPS/WSS end-to-end probe (previous round, still valid)
