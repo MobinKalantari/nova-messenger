@@ -45,7 +45,9 @@ export function loadConfig(overrides = {}) {
   const emailConfigured = emailMode === 'resend' && !!resendApiKey;
   const config = {
     isProd,
-    port: overrides.port ?? num('PORT', 8787),
+    // Hosts such as Bot-Hosting.net assign the port in SERVER_PORT and forward
+    // their HTTPS address to it. PORT still wins when it is set explicitly.
+    port: overrides.port ?? num('PORT', num('SERVER_PORT', 8787)),
     host: overrides.host ?? process.env.HOST ?? '0.0.0.0',
     publicUrl: process.env.PUBLIC_URL || 'http://127.0.0.1:8787',
     jwtSecret: jwtSecret || 'dev-insecure-secret-change-me',
