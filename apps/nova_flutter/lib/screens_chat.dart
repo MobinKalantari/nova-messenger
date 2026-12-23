@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
@@ -1499,7 +1498,7 @@ class _VoiceBubbleState extends ConsumerState<_VoiceBubble> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Icon(Icons.graphic_eq_rounded, size: 20, color: widget.isMine ? Colors.white : NovaColors.violet),
-            Text(label, style: TextStyle(fontSize: 10, color: widget.textColor), textDirection: TextDirection.ltr),
+            Text(label, style: TextStyle(fontSize: 10, color: widget.textColor)),
           ],
         ),
         const SizedBox(width: 6),

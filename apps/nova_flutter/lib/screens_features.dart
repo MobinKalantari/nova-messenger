@@ -13,6 +13,7 @@ import 'core.dart';
 import 'data.dart';
 import 'models.dart';
 import 'screens_chat.dart';
+import 'security.dart';
 import 'state.dart';
 import 'widgets.dart';
 
@@ -1188,7 +1189,7 @@ Future<void> showStickerPicker(BuildContext context, WidgetRef ref, String conve
                                   for (var i = 0; i < packs.length; i++)
                                     Padding(
                                       padding: const EdgeInsets.only(right: 6),
-                                      child: ChoiceChip(
+                                      child: InputChip(
                                         label: Text(packs[i].name),
                                         selected: selected == i,
                                         onSelected: (_) => setInner(() => selected = i),
