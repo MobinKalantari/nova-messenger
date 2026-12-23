@@ -26,7 +26,7 @@ Copy `.env.example` to `backend/.env` (or set these as environment variables on 
 | Variable | Purpose |
 |---|---|
 | `NOVA_JWT_SECRET` | long random secret for tokens (required in production) |
-| `PORT`, `HOST` | listen address (`8787`, `0.0.0.0` on a server) |
+| `PORT`, `SERVER_PORT`, `HOST` | listen address. `PORT` wins; `SERVER_PORT` is used when the host assigns the port (Bot-Hosting); `0.0.0.0` on a server |
 | `PUBLIC_URL` | public HTTPS origin of the API |
 | `NOVA_DB_PATH`, `NOVA_UPLOAD_DIR` | SQLite file and upload directory (put both on a persistent disk) |
 | `NOVA_EMAIL_MODE` | `console` or `resend` |
@@ -38,11 +38,36 @@ Copy `.env.example` to `backend/.env` (or set these as environment variables on 
 
 When `NOVA_EMAIL_MODE=console` (or Resend is not configured) and `NOVA_REQUIRE_EMAIL_VERIFICATION` is not `1`, registration verifies the account immediately.
 
-## 3. True cloud deployment (not done yet — needs a host account)
+## 3. Live cloud deployment (Bot-Hosting.net, free plan)
 
-The backend is Node.js + built-in `node:sqlite` + `ws` (persistent WebSocket). It needs a host that keeps a process running **and** has a persistent disk for `backend/data` (SQLite file + uploads). A container image is included: `backend/Dockerfile`.
+The backend is deployed and running on **Bot-Hosting.net** (free plan, no card):
 
-### Recommended free option: Northflank (free credits include volumes)
+| Item | Value |
+|---|---|
+| Public HTTPS / WSS base URL | `https://nova-messenger.apps.bot-hosting.cloud` |
+| Canonical URL (same app) | `https://yx37gczgu3.apps.bot-hosting.cloud` |
+| Deployment id | `14fc7d9e-e441-412d-a1a7-f50202f0fce8` (account `MobinKalantari`, project `nova-backend`) |
+| Source | GitHub `MobinKalantari/nova-messenger`, branch `main` |
+| Runtime | Node.js 24 |
+| Start command | `npm --prefix backend install --omit=dev --no-fund --no-audit && node backend/src/server.js` |
+| Entry file | `backend/src/server.js` |
+| Data (persistent) | `/home/container/backend/data/nova.sqlite` and `/home/container/backend/data/uploads` |
+| Resources | 256 MB RAM, 25% CPU, 512 MB disk (free pool) |
+| Dashboard | https://bot-hosting.net/dash (GitHub login) |
+
+Environment variables set in the panel: `NODE_ENV=production`, `NOVA_JWT_SECRET` (secret), `NOVA_EMAIL_MODE=console`, `NOVA_REQUIRE_EMAIL_VERIFICATION=0`, `NOVA_DEV_CODES=0`, `NOVA_DB_PATH=/home/container/backend/data/nova.sqlite`, `NOVA_UPLOAD_DIR=/home/container/backend/data/uploads`, `PUBLIC_URL=https://nova-messenger.apps.bot-hosting.cloud`.
+
+**Free plan maintenance:** the owner must open **Billing** in the panel and click **Renew free plan** every 4 days (browser only, about 10 seconds). The 4-day cycle starts when the deployment is created.
+
+The API can drive this deployment with the account API key (Settings -> Developer -> API keys, scope `All`): `POST https://bot-hosting.net/api/v1/deployments/14fc7d9e-e441-412d-a1a7-f50202f0fce8/power {"action":"restart"}` etc. Helper scripts used for the first deploy are in `dist/tools/bh_create.mjs`, `bh_setup.mjs` (local only, not in git).
+
+Health check: `GET https://nova-messenger.apps.bot-hosting.cloud/health`. Full probe: `node dist/tools/verify_cloud.mjs https://nova-messenger.apps.bot-hosting.cloud`.
+
+Apps are built with `server_url = https://nova-messenger.apps.bot-hosting.cloud` (workflow input, or set the repository variable `NOVA_SERVER_URL` once so every later run uses it).
+
+### Alternative free options (not used)
+
+#### Northflank (free credits include volumes; now asks for a card)
 Northflank's free tier gives up to $20 of resources (2 services, volumes billed at about $0.12/GiB/month, well inside the credit) and keeps a volume across restarts:
 
 1. Create a free account at https://app.northflank.com/signup and a project.
@@ -67,6 +92,6 @@ To finish the cloud migration I need **one** of:
 
 No paid plan is required. I will not add any paid service without your approval.
 
-## 4. Current temporary endpoint (test only)
+## 4. Local endpoint (development only)
 
-Public HTTPS/WSS tunnels tested from this network were not stable (Serveo 10-minute expiry, localhost.run busy/rotating address, Cloudflare quick tunnel DNS failure, localtunnel and bore timeouts). The backend therefore runs on this PC and the latest APK/Windows build points to the LAN address `http://192.168.1.102:8787`. That works only while the phone/PC share the same Wi-Fi and the PC server is running. For mobile-data use and independence from this computer, complete section 3.
+The backend can still run on this PC from `backend/` with `npm start` (`http://127.0.0.1:8787`, LAN `http://192.168.1.102:8787`). This is for development only; the apps use the cloud address from section 3.
