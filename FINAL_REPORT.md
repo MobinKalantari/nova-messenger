@@ -1,6 +1,6 @@
 # NOVA Messenger — Status Report
 
-Date: December 23, 2026. Branch: `main`. Latest build: run `51314992577` (success). Latest CI: run `51314357979` (success).
+Date: December 23, 2026. Branch: `main`. Latest build: run `51314992577` (success). Latest CI: run `51314357979` (success). Docs commit: `8dbe474`.
 
 ## 1. New features in this round
 
@@ -33,7 +33,7 @@ Date: December 23, 2026. Branch: `main`. Latest build: run `51314992577` (succes
   - New tests in `backend/tests/features.test.js`: NOVA ID + custom status + official bot reply; poll create/vote/toggle/validation/multiple; folders create/add/replace/remove/permissions; stories post/visibility/view/delete/image story; stickers + My GIFs + recipient download access.
 - `flutter analyze --no-fatal-infos`: **success** (0 errors, 0 warnings; run `51314357979`).
 - Build apps run `51314992577`: **build-android and build-windows success** (with `record`, `audioplayers`, `qr_flutter`, `crypto` added). Input: `server_url=http://192.168.1.102:8787`.
-- Artifacts downloaded to `dist/` (APK, AAB, Windows zip).
+- Artifacts: APK (`dist/NOVA-Messenger-test.apk`, 99.6 MB) and Windows zip (`dist/NOVA-Messenger-windows.zip`, 23.9 MB) downloaded. The AAB artifact (about 80 MB) was not downloaded in this round because the GitHub artifact download was very slow; rerun the download with `dist/tools/download_artifacts.sh 51314992577` if needed.
 
 ## 4. Remaining risks and limits
 
